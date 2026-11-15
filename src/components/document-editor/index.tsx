@@ -327,8 +327,9 @@ Khi liệt kê các ý kiến, luận điểm, giải pháp, nhiệm vụ hoặc
         {drive.error && <p role="alert" className="mt-1 text-red-700">{drive.error} <a className="underline" href="/api/drive/connect" target="_blank" rel="noopener noreferrer">Kết nối lại Drive</a> · <button className="underline" onClick={() => window.location.reload()}>Mở lại bản trên Drive</button> · Có thể xuất DOCX để giữ bản đang sửa.</p>}
         {drive.warning && <p role="alert" className="mt-1 text-amber-800">{drive.warning}</p>}
       </div>}
-      <EditorWorkspace state={state} sidebar={
+      <EditorWorkspace state={state} sidebar={stage =>
       <Sidebar
+        stage={stage}
         state={state}
         dispatch={dispatch}
         agencies={agencies.length > 0 ? agencies : [{ upper: state.agencyUpper, main: state.agencyMain, location: state.location }]}
@@ -347,7 +348,7 @@ Khi liệt kê các ý kiến, luận điểm, giải pháp, nhiệm vụ hoặc
       />
       }>
           <div className="px-5 py-3 bg-white/60 border-b border-[#c8d0e8] shrink-0">
-            <h2 className="text-sm font-bold text-[#1a56b0]">4. Nội dung chính</h2>
+            <h2 className="text-sm font-bold text-[#1a56b0]">Nhập nội dung chính</h2>
           </div>
           <MainContentEditor state={state} editorRef={editorRef} onChange={blocks => dispatch({ type: 'SET_CONTENT_BLOCKS', blocks })} />
 

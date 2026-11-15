@@ -44,7 +44,7 @@ function editor(source, dirty = true) {
     if (Array.isArray(node)) { node.forEach(visit); return }
     all.push(node)
     visit(node.props?.children)
-    visit(node.props?.sidebar)
+    visit(typeof node.props?.sidebar === 'function' ? node.props.sidebar('finish') : node.props?.sidebar)
   }
   visit(root)
   return {

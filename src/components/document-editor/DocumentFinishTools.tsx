@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react'
 import type { DocumentState } from '@/types'
 import { AI_PROVIDERS, readAIConfig } from '@/lib/ai-config'
 import { applyReviewChange, checkDocumentFormat, parseReviewChanges, reviewSegments, type ReviewChange } from '@/lib/document-review'
-import { printDocumentPdf } from './exportPdf'
 
 export default function DocumentFinishTools({ state, onChange, onExportDocx }: { state: DocumentState; onChange: (state: DocumentState) => void; onExportDocx: () => Promise<void> }) {
   const [panel, setPanel] = useState<'format' | 'proofread' | 'polish' | null>(null)
@@ -53,14 +52,10 @@ export default function DocumentFinishTools({ state, onChange, onExportDocx }: {
     finally { clearTimeout(timeout); setLoading(false); controllerRef.current = null }
   }
 
-  async function exportFile(type: 'docx' | 'pdf') {
+  async function exportFile() {
     setError(''); setNotice('')
     try {
-      if (type === 'docx') await onExportDocx()
-      else {
-        await printDocumentPdf(state)
-        setNotice('Trong hộp thoại in, chọn “Lưu dưới dạng PDF”. Tắt đầu trang và chân trang của trình duyệt để không in URL/ngày giờ.')
-      }
+      await onExportDocx()
     } catch (error) { setError(error instanceof Error ? error.message : 'Không xuất được văn bản.') }
   }
 
@@ -70,11 +65,7 @@ export default function DocumentFinishTools({ state, onChange, onExportDocx }: {
     <button type="button" disabled={loading} onClick={() => { void review('polish') }} className={`${button} border-[#c8d0e8] text-[#1a56b0]`}>AI chuẩn hóa câu chữ</button>
     <button type="button" disabled={loading} onClick={() => { void review('proofread') }} className={`${button} border-[#c8d0e8] text-[#1a56b0]`}>AI kiểm tra chính tả</button>
     <p className="text-center text-[10px] text-[#7b8abf]">Khi dùng AI, nội dung được gửi tới nhà cung cấp trong cấu hình AI của bạn.</p>
-    <div className="flex gap-2">
-      <button type="button" onClick={() => { void exportFile('docx') }} className="flex-1 rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">Xuất DOCX</button>
-      <button type="button" onClick={() => { void exportFile('pdf') }} className="flex-1 rounded-md bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:bg-red-800">Xuất PDF</button>
-    </div>
-    <p className="text-center text-[10px] text-[#7b8abf]">PDF: chọn “Lưu dưới dạng PDF” trong hộp thoại in.</p>
+    <button type="button" onClick={() => { void exportFile() }} className="w-full rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">Xuất DOCX</button>
     {!panel && error && <p role="alert" className="text-xs text-red-700">{error}</p>}
     {!panel && notice && <p role="status" className="text-xs text-slate-600">{notice}</p>}
     {panel && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4" onClick={event => { if (event.target === event.currentTarget) setPanel(null) }}>

@@ -9,6 +9,7 @@ type Action =
   | { type: 'RESET' }
 
 interface SidebarProps {
+  stage?: 'format' | 'finish'
   state: DocumentState
   dispatch: Dispatch<Action>
   agencies: Agency[]
@@ -37,6 +38,7 @@ const DOC_TYPE_OPTIONS: { value: DocType; label: string }[] = [
 ]
 
 export default function Sidebar({
+  stage = 'format',
   state, dispatch, agencies, signers,
   onSave, onNewDocument, onExportDocx, finishTools,
   versions, onLoadVersion, onDeleteVersion,
@@ -108,17 +110,17 @@ export default function Sidebar({
   }
 
   return (
-    <aside className="h-full w-full min-w-0 bg-[#f7f8fc] border-r-[1.5px] border-[#dde1ef] flex flex-col z-10 shadow-[3px_0_18px_rgba(26,86,176,0.07)] overflow-hidden">
+    <aside className={`h-full w-full min-w-0 bg-[#f7f8fc] border-r-[1.5px] border-[#dde1ef] flex flex-col z-10 shadow-[3px_0_18px_rgba(26,86,176,0.07)] ${stage === 'finish' ? 'overflow-y-auto' : 'overflow-hidden'}`}>
       {/* Header */}
       <header className="px-6 py-4 bg-[#1a56b0] text-white shrink-0">
-        <h1 className="text-[1.1rem] font-bold tracking-[0.01em]">📄 Thể thức văn bản</h1>
+        <h1 className="text-[1.1rem] font-bold tracking-[0.01em]">{stage === 'format' ? '📄 Thể thức văn bản' : '✓ Kiểm tra & hoàn tất'}</h1>
         <p className="text-[0.78rem] opacity-80 mt-0.5">Tác giả: Trần Trí Nhân</p>
         <p className="text-[0.78rem] opacity-80 mt-0.5">Soạn thảo tự động – Chuẩn Nghị định 30/2020/NĐ-CP</p>
       </header>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-[#dde1ef]">
-
+      <div className={`${stage === 'finish' ? 'shrink-0' : 'flex-1 overflow-y-auto'} px-5 py-5 space-y-6 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-[#dde1ef]`}>
+        {stage === 'format' && <>
         {/* 1. Thông tin cơ quan */}
         <section>
           <SectionTitle>{isBienBan ? '1. Thông tin biên bản' : '1. Thông tin cơ quan & Tiêu đề'}</SectionTitle>
@@ -203,11 +205,9 @@ export default function Sidebar({
           </Field>
         </section>
 
-        {/* 4. Nội dung chính → xem bên phải màn hình */}
-
         {/* 5. Kết luận & Chữ ký */}
         <section>
-          <SectionTitle>5. Kết luận &amp; Chữ ký</SectionTitle>
+          <SectionTitle>4. Kết luận &amp; Chữ ký</SectionTitle>
           <Field label="Kết luận / Yêu cầu">
             <textarea value={state.conclusion} onChange={set('conclusion')} rows={2} className={`${inputCls} resize-y`} />
           </Field>
@@ -269,8 +269,14 @@ export default function Sidebar({
           )}
         </section>
 
+        </>}
+        {stage === 'finish' && <section className="space-y-3">
+          <SectionTitle>Kiểm tra và xuất văn bản</SectionTitle>
+          <p className="text-sm text-[#6b7597]">Đối chiếu bản xem trước A4, kiểm tra thể thức và chính tả trước khi xuất file hoặc lưu phiên bản.</p>
+          {finishTools || <button onClick={onExportDocx} className="w-full rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">Xuất DOCX</button>}
+        </section>}
         {/* Lịch sử phiên bản */}
-        {showHistory && (
+        {stage === 'finish' && showHistory && (
           <section ref={historyRef}>
             <SectionTitle>Lịch sử phiên bản</SectionTitle>
             {versions.length === 0 ? (
@@ -306,7 +312,7 @@ export default function Sidebar({
       </div>
 
       {/* Footer */}
-      <footer className="max-h-[55dvh] overflow-y-auto px-5 py-3.5 border-t-[1.5px] border-[#dde1ef] bg-[#f7f8fc] shrink-0 space-y-2">
+      {stage === 'finish' && <footer className="max-h-[55dvh] overflow-y-auto px-5 py-3.5 border-t-[1.5px] border-[#dde1ef] bg-[#f7f8fc] shrink-0 space-y-2">
         <div className="flex gap-2">
           <button onClick={onNewDocument} className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-sm font-semibold bg-[#ec4899] text-white hover:bg-[#db2777] transition-colors">
             <span>+</span> Văn bản mới
@@ -330,11 +336,8 @@ export default function Sidebar({
             ⬆️ Tải mới nhất
           </button>
         </div>
-        {finishTools || <button onClick={onExportDocx} className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-sm font-semibold bg-[#10b981] text-white hover:bg-[#059669] transition-colors">
-          📥 Xuất DOCX
-        </button>}
         <div className="text-center text-xs text-[#6b7597]">{documentCount}/1000 văn bản</div>
-      </footer>
+      </footer>}
     </aside>
   )
 }
