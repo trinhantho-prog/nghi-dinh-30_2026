@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentState, MainContentBlock, MainContentTableBlock } from '@/types'
 import { getEffectiveMainContentBlocks, parseClipboardTable, parseTabularText } from './mainContentBlocks'
 import AutoSizeTableCell from './AutoSizeTableCell'
+import AutoSizeParagraph from './AutoSizeParagraph'
 import TableFontControls from './TableFontControls'
 import { normalizeColumnWidths, resizeColumnBoundary } from './tableSizing'
 import { CellRange, alignTableCells, changeTableStructure, expandCellRange, formatTableCellFont, mergeTableCells, pasteTableInto, tableCellLayout, unmergeTableCells, visibleTableCells } from '@/lib/table-layout'
@@ -292,8 +293,7 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
             setActiveCell({ block: -1, row: 0, column: 0 })
             setCellSelection(null)
           }}>Xóa đoạn</button></div>
-          <textarea data-paragraph={index} aria-label={`Đoạn văn ${index + 1}`} value={block.text}
-            rows={Math.max(3, block.text.split('\n').length + 1)}
+          <AutoSizeParagraph data-paragraph={index} aria-label={`Đoạn văn ${index + 1}`} value={block.text}
             onSelect={e => { selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd } }}
             onFocus={e => { selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd } }}
             onChange={e => onChange(content.map((item, i) => i === index ? editSourceParagraph(block, e.target.value) : item))}
@@ -301,7 +301,7 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
               const rows = parseClipboardTable(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'))
               if (rows) { e.preventDefault(); selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; insertTable(rows) }
             }}
-            className="block min-h-24 w-full resize-y rounded p-2 text-[0.9rem] leading-relaxed focus:bg-white focus:outline-2 focus:outline-blue-200"
+            className="block w-full resize-none overflow-hidden rounded p-2 text-[0.9rem] leading-relaxed focus:bg-white focus:outline-2 focus:outline-blue-200"
             style={{ fontFamily: '"Times New Roman", Times, serif' }} placeholder="Nhập nội dung chính của văn bản..." />
           </div>
         ) : block.type === 'image' ? (

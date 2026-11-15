@@ -15,10 +15,11 @@ export function validateDriveDocument(value: unknown): DocumentState {
   if (input.sourceHeader !== undefined) state.sourceHeader = validateDriveDocument({ mainContentBlocks: input.sourceHeader }).mainContentBlocks
   if (input.sourceFooter !== undefined) state.sourceFooter = validateDriveDocument({ mainContentBlocks: input.sourceFooter }).mainContentBlocks
   for (const key of Object.keys(DEFAULT_DOCUMENT_STATE) as (keyof DocumentState)[]) {
-    if (key === 'docType') continue
+    if (key === 'docType' || key === 'pageNumbering') continue
     if (typeof input[key] === 'string') (state as unknown as Record<string, unknown>)[key] = input[key]
   }
   if (['cong-van', 'bao-cao', 'thong-bao', 'ke-hoach', 'bien-ban'].includes(String(input.docType))) state.docType = input.docType as DocumentState['docType']
+  if (input.pageNumbering === 'from-second-page') state.pageNumbering = input.pageNumbering
   if (input.mainContentBlocks !== undefined) {
     if (!Array.isArray(input.mainContentBlocks) || input.mainContentBlocks.length > 5000) throw new Error('Nội dung văn bản không hợp lệ.')
     state.mainContentBlocks = input.mainContentBlocks.map((item): MainContentBlock => {

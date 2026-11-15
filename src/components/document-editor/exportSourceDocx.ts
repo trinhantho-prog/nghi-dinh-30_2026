@@ -1,5 +1,6 @@
 import { Document, Packer, Paragraph, TextRun, ImageRun, ImportedXmlComponent, Table, TableRow, TableCell, Header, Footer, PageNumber, AlignmentType, WidthType, TableLayoutType, BorderStyle, VerticalMergeType, VerticalAlign, LineRuleType } from 'docx'
 import type { DocumentState, MainContentParagraphBlock, MainContentTableBlock, SourceTextStyle } from '@/types'
+import { withPageNumbering, withoutPageNumbers } from '@/lib/page-numbering'
 import { matchingCellParagraphs } from '@/lib/source-format'
 import { tableCellLayout } from '@/lib/table-layout'
 import { documentImageSize } from '@/lib/document-image'
@@ -86,7 +87,8 @@ function table(block: MainContentTableBlock, pageWidth: number, keepTogether = f
   })
 }
 
-export function exportSourceDocx(state: DocumentState) {
+export function exportSourceDocx(input: DocumentState) {
+  const state = withPageNumbering(input)
   const page = state.sourceLayout!
   const contentWidth = page.width - page.left - page.right
   const body = sourceDocumentBlocks(state)
@@ -96,5 +98,5 @@ export function exportSourceDocx(state: DocumentState) {
     alignment: alignment(block.align), spacing: { before: 0, after: 0 },
     children: [new ImageRun({ type: block.src.startsWith('data:image/jpeg') ? 'jpg' : 'png', data: Uint8Array.from(atob(block.src.slice(block.src.indexOf(',') + 1)), char => char.charCodeAt(0)), transformation: documentImageSize(block, contentWidth * 4 / 3) })],
   }))
-  return Packer.toBlob(new Document({ styles: { default: { document: { run: { font: 'Times New Roman', size: 22 }, paragraph: { spacing: { before: 0, after: 0 } } } } }, sections: [{ properties: { titlePage: page.differentFirstPage, page: { ...(page.pageNumberStart !== undefined ? { pageNumbers: { start: page.pageNumberStart } } : {}), size: { width: Math.round(page.width * 20), height: Math.round(page.height * 20) }, margin: { top: Math.round(page.top * 20), bottom: Math.round(page.bottom * 20), left: Math.round(page.left * 20), right: Math.round(page.right * 20), header: Math.round((page.header || 0) * 20), footer: Math.round((page.footer || 0) * 20) } } }, ...(state.sourceHeader ? { headers: { default: new Header({ children: elements(state.sourceHeader) }), ...(page.differentFirstPage ? { first: new Header({ children: [new Paragraph({ children: [] })] }) } : {}) } } : {}), ...(state.sourceFooter ? { footers: { default: new Footer({ children: elements(state.sourceFooter) }) } } : {}), children: elements(body, closingStart) }] }))
+  return Packer.toBlob(new Document({ styles: { default: { document: { run: { font: 'Times New Roman', size: 22 }, paragraph: { spacing: { before: 0, after: 0 } } } } }, sections: [{ properties: { titlePage: page.differentFirstPage, page: { ...(page.pageNumberStart !== undefined ? { pageNumbers: { start: page.pageNumberStart } } : {}), size: { width: Math.round(page.width * 20), height: Math.round(page.height * 20) }, margin: { top: Math.round(page.top * 20), bottom: Math.round(page.bottom * 20), left: Math.round(page.left * 20), right: Math.round(page.right * 20), header: Math.round((page.header || 0) * 20), footer: Math.round((page.footer || 0) * 20) } } }, ...(state.sourceHeader ? { headers: { default: new Header({ children: elements(state.sourceHeader) }), ...(page.differentFirstPage ? { first: new Header({ children: state.pageNumbering === 'from-second-page' ? elements(withoutPageNumbers(state.sourceHeader)) : [new Paragraph({ children: [] })] }) } : {}) } } : {}), ...(state.sourceFooter ? { footers: { default: new Footer({ children: elements(state.sourceFooter) }), ...(state.pageNumbering === 'from-second-page' ? { first: new Footer({ children: elements(state.sourceFooter) }) } : {}) } } : {}), children: elements(body, closingStart) }] }))
 }

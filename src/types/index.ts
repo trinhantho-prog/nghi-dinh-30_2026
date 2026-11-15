@@ -56,6 +56,7 @@ export type MainContentImageBlock = {
 export type MainContentBlock = MainContentParagraphBlock | MainContentTableBlock | MainContentImageBlock
 
 export interface DocumentState {
+  pageNumbering?: 'source' | 'from-second-page'
   sourceLayout?: SourcePageLayout
   sourceHeader?: MainContentBlock[]
   sourceFooter?: MainContentBlock[]
@@ -89,6 +90,7 @@ export interface DocumentState {
 }
 
 export const DEFAULT_DOCUMENT_STATE: DocumentState = {
+  pageNumbering: 'source',
   docType: 'cong-van',
   agencyUpper: '',
   agencyMain: '',

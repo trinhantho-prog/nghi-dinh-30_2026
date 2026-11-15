@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import type { DocumentState, MainContentBlock, MainContentParagraphBlock, SourceTextStyle } from '@/types'
+import { withoutPageNumbers } from '@/lib/page-numbering'
 import { matchingCellParagraphs } from '@/lib/source-format'
 import { tableCellLayout } from '@/lib/table-layout'
 import { normalizeColumnWidths } from './tableSizing'
@@ -32,10 +33,14 @@ function SourceBlocks({ blocks = [], contentWidth }: { blocks?: MainContentBlock
 
 export default function SourceDocumentPreview({ state }: { state: DocumentState }) {
   const page = state.sourceLayout!
+  const customNumbering = state.pageNumbering === 'from-second-page'
+  const header = customNumbering ? withoutPageNumbers(state.sourceHeader) : state.sourceHeader
+  const footer = customNumbering ? withoutPageNumbers(state.sourceFooter) : state.sourceFooter
+  const showRegions = customNumbering || !page.differentFirstPage
   const contentWidth = page.width - page.left - page.right
   return <div className="a4-page bg-white text-black shadow-xl" style={{ position: 'relative', boxSizing: 'border-box', width: `${page.width}pt`, minHeight: `${page.height}pt`, padding: `${page.top}pt ${page.right}pt ${page.bottom}pt ${page.left}pt`, fontFamily: '"Times New Roman", Times, serif', fontSize: '11pt' }}>
-    {state.sourceHeader && !page.differentFirstPage && <header style={{ position: 'absolute', top: `${page.header || 0}pt`, left: `${page.left}pt`, right: `${page.right}pt` }}><SourceBlocks blocks={state.sourceHeader} contentWidth={contentWidth} /></header>}
+    {header && showRegions && <header style={{ position: 'absolute', top: `${page.header || 0}pt`, left: `${page.left}pt`, right: `${page.right}pt` }}><SourceBlocks blocks={header} contentWidth={contentWidth} /></header>}
     <SourceBlocks blocks={sourceDocumentBlocks(state)} contentWidth={contentWidth} />
-    {state.sourceFooter && !page.differentFirstPage && <footer style={{ position: 'absolute', bottom: `${page.footer || 0}pt`, left: `${page.left}pt`, right: `${page.right}pt` }}><SourceBlocks blocks={state.sourceFooter} contentWidth={contentWidth} /></footer>}
+    {footer && showRegions && <footer style={{ position: 'absolute', bottom: `${page.footer || 0}pt`, left: `${page.left}pt`, right: `${page.right}pt` }}><SourceBlocks blocks={footer} contentWidth={contentWidth} /></footer>}
   </div>
 }

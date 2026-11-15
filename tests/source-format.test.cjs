@@ -747,3 +747,70 @@ test('centering selected source cells updates paragraph alignment, preserves tex
   assert.equal(saved.cellStyles[2][0].verticalAlign,'middle')
   assert.equal(saved.cellStyles[2][1].align,'left')
 })
+
+
+test('optional numbering survives Drive validation and exports a blank first-page number with page two numbered 2', async () => {
+  const { load } = harness()
+  const original = await load('src/lib/import-docx.ts').importDocx(await fixture(), 'Numbered.docx')
+  const pageField = { type: 'paragraph', text: '9', runs: [{ text: '9', field: 'PAGE' }] }
+  const source = {
+    ...original,
+    sourceLayout: { ...original.sourceLayout, pageNumberStart: 9 },
+    sourceHeader: [{ type: 'paragraph', text: 'Đầu trang gốc' }, pageField],
+    sourceFooter: [{ type: 'paragraph', text: 'Chân trang gốc' }, pageField],
+    mainContentBlocks: [...original.mainContentBlocks, { type: 'paragraph', text: 'Nội dung trang hai', style: { pageBreakBefore: true } }],
+  }
+  const snapshot = JSON.stringify(source)
+  const state = load('src/lib/drive-document.ts').validateDriveDocument(JSON.parse(JSON.stringify({ ...source, pageNumbering: 'from-second-page' })))
+  assert.equal(state.pageNumbering, 'from-second-page')
+  for (const exportFile of [load('src/components/document-editor/exportDocx.ts').createDocxBlob, load('src/components/document-editor/exportSourceDocx.ts').exportSourceDocx]) {
+    const blob = await exportFile(state)
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const parse = xml => new dom.window.DOMParser().parseFromString(xml, 'application/xml')
+    const doc = parse(await zip.file('word/document.xml').async('string'))
+    assert.equal(doc.getElementsByTagName('w:titlePg').length, 1)
+    assert.notEqual(doc.getElementsByTagName('w:titlePg')[0].getAttribute('w:val'), 'false')
+    assert.equal(doc.getElementsByTagName('w:pgNumType')[0].getAttribute('w:start'), '1', 'the invisible first page still counts as 1')
+    assert.equal(doc.getElementsByTagName('w:pageBreakBefore').length, 1)
+    const rels = parse(await zip.file('word/_rels/document.xml.rels').async('string'))
+    for (const kind of ['header', 'footer']) {
+      const refs = [...doc.getElementsByTagName(`w:${kind}Reference`)]
+      assert.equal(refs.length, 2)
+      for (const ref of refs) {
+        const rel = [...rels.documentElement.children].find(node => node.getAttribute('Id') === ref.getAttribute('r:id'))
+        const xml = await zip.file(`word/${rel.getAttribute('Target')}`).async('string')
+        const part = parse(xml)
+        const fields = [...part.getElementsByTagName('w:instrText')].filter(node => node.textContent.trim() === 'PAGE')
+        assert.equal(fields.length, kind === 'header' && ref.getAttribute('w:type') === 'default' ? 1 : 0)
+        assert.ok(xml.includes(kind === 'header' ? 'Đầu trang gốc' : 'Chân trang gốc'))
+      }
+    }
+  }
+  assert.equal(JSON.stringify(source), snapshot, 'exporting must not overwrite the original numbering')
+  const restored = { ...state, pageNumbering: 'source' }
+  const output = await load('src/components/document-editor/exportSourceDocx.ts').exportSourceDocx(restored)
+  const zip = await JSZip.loadAsync(await output.arrayBuffer())
+  assert.match(await zip.file('word/document.xml').async('string'), /w:start="9"/)
+  assert.deepEqual(JSON.parse(JSON.stringify(restored.sourceHeader)), source.sourceHeader)
+  assert.deepEqual(JSON.parse(JSON.stringify(restored.sourceFooter)), source.sourceFooter)
+})
+
+test('local and Drive files offer a numbering checkbox that updates the saved document option', () => {
+  const React = require('react')
+  const { load } = harness(undefined, { ...React, useState: initial => [initial, () => {}], useRef: () => ({ current: null }), useEffect: () => {} })
+  const Sidebar = load('src/components/document-editor/Sidebar.tsx').default
+  const state = load('src/types/index.ts').DEFAULT_DOCUMENT_STATE
+  const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)]
+  for (const origin of ['isLocalDocument', 'isDriveDocument']) {
+    const changes = []
+    const render = state => elements(Sidebar({ state, dispatch: action => changes.push(action), agencies: [], signers: [], versions: [], [origin]: true }))
+    const checkbox = render(state).find(node => node.type === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkbox.props.checked, false)
+    checkbox.props.onChange({ target: { checked: true } })
+    assert.deepEqual(changes.at(-1), { type: 'SET_FIELD', field: 'pageNumbering', value: 'from-second-page' })
+    const enabled = render({ ...state, pageNumbering: 'from-second-page' }).find(node => node.type === 'input' && node.props.type === 'checkbox')
+    assert.equal(enabled.props.checked, true)
+    enabled.props.onChange({ target: { checked: false } })
+    assert.equal(changes.at(-1).value, 'source')
+  }
+})

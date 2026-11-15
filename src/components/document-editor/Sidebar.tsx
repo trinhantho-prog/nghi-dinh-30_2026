@@ -167,6 +167,13 @@ export default function Sidebar({
               </select>
             )}
           </Field>
+          {(isLocalDocument || isDriveDocument || state.sourceLayout) && <div className="mb-3">
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" checked={state.pageNumbering === 'from-second-page'} onChange={e => dispatch({ type: 'SET_FIELD', field: 'pageNumbering', value: e.target.checked ? 'from-second-page' : 'source' })} />
+              Đánh số trang
+            </label>
+            <p className="mt-1 text-xs text-slate-500">Khi xuất Word: ẩn số ở trang đầu, từ trang thứ hai hiển thị 2, 3, 4… ở giữa đầu trang.</p>
+          </div>}
           <Field label="Thư mục (Folder)">
             <input value={state.folder || ''} onChange={set('folder')} className={inputCls} placeholder="Ví dụ: Báo cáo năm 2026..." />
           </Field>
