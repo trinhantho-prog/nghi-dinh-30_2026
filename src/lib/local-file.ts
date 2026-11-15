@@ -1,5 +1,4 @@
 import { type DocumentState } from '@/types'
-import { importedHtmlToDocument } from './drive-document'
 import { normalizeImportedDocument } from './normalize-imported-document'
 
 export const LOCAL_FILE_LIMIT = 20 * 1024 * 1024
@@ -9,12 +8,7 @@ export async function importLocalFile(file: File): Promise<DocumentState> {
   if (!file.size) throw new Error('File trống. Vui lòng chọn file khác.')
   if (file.size > LOCAL_FILE_LIMIT) throw new Error('File quá lớn. Vui lòng chọn file tối đa 20 MB.')
   if (/\.doc$/i.test(file.name)) {
-    const response = await fetch('/api/files/import-doc', { method: 'POST', headers: { 'Content-Type': 'application/msword' }, body: file, signal: AbortSignal.timeout(60000) })
-    const result = await response.json()
-    if (!response.ok) throw new Error(result.error || 'Không thể nhập file .doc.')
-    if (typeof result.text !== 'string') throw new Error('Dữ liệu nhập file .doc không hợp lệ.')
-    const html = result.text.split(/\r\n|\r|\n/).map((line: string) => `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`).join('')
-    return normalizeImportedDocument(await importedHtmlToDocument(html, file.name))
+    throw new Error('Để giữ định dạng gốc, hãy mở file .doc bằng Word và lưu thành .docx rồi mở lại tại đây.')
   }
   try {
     const { importDocx } = await import('./import-docx')

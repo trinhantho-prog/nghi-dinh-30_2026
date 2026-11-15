@@ -19,23 +19,13 @@ function load(window = {}, importDocx = async () => ({}), fetch = async () => { 
   return compiledModule.exports
 }
 
-test('DOC imports extracted Vietnamese text safely and keeps the source name', async () => {
-  const file = new File(['test doc'], 'Báo cáo.DOC')
-  const { importLocalFile } = load({}, undefined, async (url, options) => {
-    assert.equal(url, '/api/files/import-doc')
-    assert.equal(options.body, file)
-    assert.equal(options.method, 'POST')
-    return Response.json({ text: 'Tiếng Việt\r\n<script>alert(1)</script> & chữ' })
-  })
-  const result = await importLocalFile(file)
-  assert.equal(result.name, file.name)
-  assert.equal(result.normalized, true)
-  assert.equal(result.html, '<p>Tiếng Việt</p><p>&lt;script&gt;alert(1)&lt;/script&gt; &amp; chữ</p>')
-})
-
-test('DOC server errors are shown instead of importing empty or missing content', async () => {
-  const { importLocalFile } = load({}, undefined, async () => Response.json({ error: 'File có mật khẩu' }, { status: 422 }))
-  await assert.rejects(importLocalFile(new File(['doc'], 'test.doc')), /mật khẩu/)
+test('DOC requests conversion to DOCX instead of discarding the original formatting', async () => {
+  let requested = false
+  const { importLocalFile } = load({}, undefined, async () => { requested = true })
+  for (const name of ['test.doc', 'Báo cáo.DOC']) {
+    await assert.rejects(importLocalFile(new File(['doc'], name)), /giữ định dạng gốc.*Word.*\.docx/)
+  }
+  assert.equal(requested, false)
 })
 
 test('rejects unsupported, empty and oversized files', async () => {
@@ -45,7 +35,7 @@ test('rejects unsupported, empty and oversized files', async () => {
   await assert.rejects(importLocalFile({ name: 'large.docx', size: LOCAL_FILE_LIMIT + 1 }), /20 MB/)
 })
 
-test('DOCX parses the original file bytes and applies the administrative template', async () => {
+test('DOCX parses the original file bytes and prepares editable source sections', async () => {
   let buffer
   const { importLocalFile } = load({}, async (input, name) => { buffer = input; return { sourceLayout: true, name } })
   const result = await importLocalFile(new File(['test docx'], 'test.DOCX'))

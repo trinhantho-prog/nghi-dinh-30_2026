@@ -157,11 +157,15 @@ export default function Sidebar({
         <section>
           <SectionTitle>2. Thể loại &amp; Trích yếu</SectionTitle>
           <Field label="Thể loại văn bản">
-            <select value={state.docType} onChange={set('docType')} className={inputCls}>
-              {DOC_TYPE_OPTIONS.map(o => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
+            {state.sourceLayout ? (
+              <p className={inputCls}>Giữ định dạng file gốc</p>
+            ) : (
+              <select value={state.docType} onChange={set('docType')} className={inputCls}>
+                {DOC_TYPE_OPTIONS.map(o => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            )}
           </Field>
           <Field label="Thư mục (Folder)">
             <input value={state.folder || ''} onChange={set('folder')} className={inputCls} placeholder="Ví dụ: Báo cáo năm 2026..." />

@@ -17,7 +17,7 @@ export type SourceTextStyle = {
   left?: number; right?: number; firstLine?: number; pageBreakBefore?: boolean
 }
 
-export type SourcePageLayout = { width: number; height: number; top: number; bottom: number; left: number; right: number; header?: number; footer?: number; differentFirstPage?: boolean }
+export type SourcePageLayout = { width: number; height: number; top: number; bottom: number; left: number; right: number; header?: number; footer?: number; differentFirstPage?: boolean; pageNumberStart?: number }
 
 export type MainContentTableBlock = {
   type: 'table'

@@ -40,12 +40,15 @@ async function fixture() {
   return zip.generateAsync({ type: 'arraybuffer' })
 }
 
-test('local DOCX normalizes body paragraphs while preserving the original opening, tables and page geometry', async () => {
+test('local DOCX preserves original body typography, opening, tables and page geometry', async () => {
   const { load } = harness()
   const bytes = await fixture()
   const state = await load('src/lib/local-file.ts').importLocalFile(new File([bytes], 'Cảnh báo.docx'))
   const source = await load('src/lib/import-docx.ts').importDocx(bytes, 'Cảnh báo.docx')
-  assert.deepEqual(state.sourceLayout, { ...source.sourceLayout, differentFirstPage: true })
+  assert.deepEqual(state.sourceLayout, source.sourceLayout)
+  assert.deepEqual(state.mainContentBlocks, source.mainContentBlocks)
+  assert.deepEqual(state.sourceHeader, source.sourceHeader)
+  assert.deepEqual(state.sourceFooter, source.sourceFooter)
   assert.deepEqual(state.sourceSections, source.sourceSections)
   assert.equal(state.agencyMain, 'BẢO HIỂM XÃ HỘI CƠ SỞ CAO LÃNH')
   assert.equal(state.docSummary, 'cảnh báo chi phí KCB BHYT\ntăng cao 9 tháng đầu năm 2026')
@@ -57,9 +60,9 @@ test('local DOCX normalizes body paragraphs while preserving the original openin
   assert.deepEqual(table, source.mainContentBlocks.find(block => block.type === 'table'))
   assert.equal(table.cellStyles[0][0].fontSize, 9)
   const body = state.mainContentBlocks.find(block => block.text?.startsWith('Thực hiện'))
-  assert.equal(body.style.fontSize, 14)
-  assert.equal(body.runs[0].style.fontSize, 14)
-  assert.equal(body.style.line, 18)
+  assert.equal(body.style.fontSize, 13)
+  assert.equal(body.runs[0].style.fontSize, 13)
+  assert.equal(body.style.line, 14)
   assert.deepEqual(state.mainContentBlocks.find(block => block.text?.startsWith('Đơn vị')), source.mainContentBlocks.find(block => block.text?.startsWith('Đơn vị')))
   assert.deepEqual(table.merges[0], { row: 0, column: 0, colSpan: 1, rowSpan: 2 })
   const normalize = load('src/lib/normalize-imported-document.ts').normalizeImportedDocument
@@ -67,7 +70,7 @@ test('local DOCX normalizes body paragraphs while preserving the original openin
   const React = require('react')
   const preview = require('react-dom/server').renderToStaticMarkup(React.createElement(load('src/components/document-editor/A4Preview.tsx').default, { state }))
   assert.match(preview, /font-size:9pt/)
-  assert.match(preview, /font-size:14pt/)
+  assert.match(preview, /font-size:13pt/)
   const blob = await load('src/components/document-editor/exportDocx.ts').createDocxBlob(state)
   const zip = await JSZip.loadAsync(await blob.arrayBuffer())
   const xml = await zip.file('word/document.xml').async('string')
@@ -79,6 +82,22 @@ test('local DOCX normalizes body paragraphs while preserving the original openin
   assert.equal(margins.outerHTML, freshDoc.getElementsByTagName('w:pgMar')[0].outerHTML)
   assert.equal(doc.getElementsByTagName('w:pgSz')[0].outerHTML, freshDoc.getElementsByTagName('w:pgSz')[0].outerHTML)
   assert.match(xml, /Times New Roman/)
+})
+
+test('source documents show original formatting instead of the type selector; new documents keep template choices', async () => {
+  const React = require('react')
+  const { load } = harness(undefined, { ...React, useState: initial => [initial, () => {}], useRef: () => ({ current: null }), useEffect: () => {} })
+  const state = await load('src/lib/local-file.ts').importLocalFile(new File([await fixture()], 'Original.docx'))
+  const Sidebar = load('src/components/document-editor/Sidebar.tsx').default
+  const render = state => require('react-dom/server').renderToStaticMarkup(React.createElement(Sidebar, {
+    state, dispatch() {}, agencies: [], signers: [], versions: [], documentCount: 0, isSaving: false,
+  }))
+  const imported = render(state)
+  assert.match(imported, /Giữ định dạng file gốc/)
+  assert.ok(!imported.includes('value="cong-van"'))
+  const fresh = render(load('src/types/index.ts').DEFAULT_DOCUMENT_STATE)
+  assert.match(fresh, /<select/)
+  assert.match(fresh, /Công Văn/)
 })
 
 test('centered body paragraphs retain direct and inherited formatting through local import, Drive reopening, preview and DOCX export', async () => {
@@ -128,7 +147,7 @@ test('normalizing an older Drive snapshot keeps edits, images and structured fie
   assert.equal(state.agencyMain, 'CƠ QUAN ĐÃ SỬA')
   assert.equal(state.recipient, 'ĐƠN VỊ ĐÃ SỬA')
   assert.deepEqual(state.mainContentBlocks.at(-1), image)
-  assert.deepEqual(state.sourceFooter, [], 'the old footer page number is replaced by centered header numbering')
+  assert.deepEqual(state.sourceFooter, source.sourceFooter, 'footer page numbering stays in its original location')
   const structured = { ...state, legalBasis: 'Căn cứ được giữ nguyên', conclusion: 'Kết luận riêng./.', docType: 'bien-ban' }
   const reopened = normalize(structured)
   assert.equal(reopened.legalBasis, structured.legalBasis)
@@ -160,7 +179,7 @@ test('both table and paragraph signature layouts retain original typography thro
   }
 })
 
-test('normalized Word hides the first page number, numbers subsequent pages and indents the closing paragraph outside the signature', async () => {
+test('opening Word preserves the closing paragraph indentation and does not add page numbering', async () => {
   const { load } = harness()
   const zip = await JSZip.loadAsync(await fixture())
   const conclusion = 'Bảo hiểm xã hội cơ sở Cao Lãnh gửi thông tin cảnh báo đến Trung tâm Y tế Khu vực Cao Lãnh 2./.'
@@ -170,45 +189,43 @@ test('normalized Word hides the first page number, numbers subsequent pages and 
   assert.equal(original.sourceSections.closing.find(block => block.text === conclusion).style.firstLine, 0)
   const normalize = load('src/lib/normalize-imported-document.ts').normalizeImportedDocument
   const state = normalize(original)
-  assert.equal(state.sourceSections.closing.find(block => block.text === conclusion).style.firstLine, 36)
+  assert.equal(state.sourceSections.closing.find(block => block.text === conclusion).style.firstLine, 0)
   assert.deepEqual(state.sourceSections.closing.find(block => block.type === 'table'), original.sourceSections.closing.find(block => block.type === 'table'))
   assert.deepEqual(normalize(state), state)
   const React = require('react')
   const html = require('react-dom/server').renderToStaticMarkup(React.createElement(load('src/components/document-editor/A4Preview.tsx').default, {state}))
-  assert.match(html, /text-indent:36pt/)
+  assert.match(html, /text-indent:0pt/)
   const blob = await load('src/components/document-editor/exportDocx.ts').createDocxBlob(state)
   const output = await JSZip.loadAsync(await blob.arrayBuffer())
   const parse = xml => new dom.window.DOMParser().parseFromString(xml, 'application/xml')
   const doc = parse(await output.file('word/document.xml').async('string'))
-  assert.equal(doc.getElementsByTagName('w:titlePg').length, 1)
+  assert.notEqual(doc.getElementsByTagName('w:titlePg')[0]?.getAttribute('w:val'), 'true')
   const closing = Array.from(doc.getElementsByTagName('w:p')).find(node => node.textContent === conclusion)
-  assert.equal(closing.getElementsByTagName('w:ind')[0].getAttribute('w:firstLine'), '720')
-  const rels = parse(await output.file('word/_rels/document.xml.rels').async('string'))
-  for (const ref of doc.getElementsByTagName('w:headerReference')) {
-    const rel = Array.from(rels.documentElement.children).find(node => node.getAttribute('Id') === ref.getAttribute('r:id'))
-    const header = await output.file(`word/${rel.getAttribute('Target')}`).async('string')
-    if (ref.getAttribute('w:type') === 'first') assert.ok(!header.includes('PAGE'), 'first page has an explicit blank header')
-    if (ref.getAttribute('w:type') === 'default') {
-      assert.match(header, /PAGE/)
-      assert.match(header, /w:jc w:val="center"/)
-      assert.match(header, /w:sz w:val="28"/)
-    }
-  }
+  assert.equal(closing.getElementsByTagName('w:ind')[0].getAttribute('w:firstLine'), '0')
+  assert.equal(doc.getElementsByTagName('w:pgNumType')[0]?.getAttribute('w:start') ?? null, null)
+  assert.deepEqual(state.sourceHeader, original.sourceHeader)
+  assert.deepEqual(state.sourceFooter, original.sourceFooter)
 })
 
-test('reopening a saved source document and adding a paragraph keeps first-line indentation', async () => {
+test('reopening and editing source paragraphs retains formatting without applying a template', async () => {
   let current, reduce
   const { load } = harness(undefined, { useReducer(reducer, initial, initialize) { reduce = reducer; current = initialize(initial); return [current, () => {}] } })
   const state = await load('src/lib/import-docx.ts').importDocx(await fixture(), 'Saved.docx')
   load('src/components/document-editor/useDocumentReducer.ts').useDocumentReducer(state)
-  assert.equal(current.sourceLayout.differentFirstPage, true)
+  assert.deepEqual(current.sourceLayout, state.sourceLayout)
   const updated = reduce(current, { type: 'SET_CONTENT_BLOCKS', blocks: [...current.mainContentBlocks, {type:'paragraph',text:'Đoạn mới được thêm sau khi mở file'}] })
-  assert.equal(updated.mainContentBlocks.at(-1).style.firstLine, 36)
-  assert.equal(updated.mainContentBlocks.at(-1).style.fontSize, 14)
+  assert.equal(updated.mainContentBlocks.at(-1).style, undefined)
+  assert.deepEqual(updated.mainContentBlocks.slice(0, -1), current.mainContentBlocks)
+  const body = current.mainContentBlocks.find(block => block.type === 'paragraph' && block.text.startsWith('Thực hiện'))
+  const editedBody = { ...body, style: { ...body.style, fontFamily: 'Arial', fontSize: 10, align: 'right', line: 17, firstLine: 0 } }
+  const edited = reduce(current, { type: 'SET_CONTENT_BLOCKS', blocks: current.mainContentBlocks.map(block => block === body ? editedBody : block) })
+  assert.deepEqual(edited.mainContentBlocks.find(block => block.text === body.text), editedBody)
+  const loaded = reduce(current, { type: 'LOAD', state: edited })
+  assert.deepEqual(loaded.mainContentBlocks, edited.mainContentBlocks)
   assert.deepEqual(updated.mainContentBlocks.find(block => block.type === 'table'), state.mainContentBlocks.find(block => block.type === 'table'))
 })
 
-test('centered minutes titles and the following document number retain their original layout; page two displays 2', async () => {
+test('minutes retain original title, body formatting and page number start', async () => {
   for (const splitTitle of [false, true]) {
     const { load } = harness()
     const zip = await JSZip.loadAsync(await fixture())
@@ -224,8 +241,9 @@ test('centered minutes titles and the following document number retain their ori
     assert.equal(state.docSymbol, 'BB')
     assert.deepEqual(state.sourceSections.opening, original.mainContentBlocks.slice(0, -1))
     assert.equal(state.mainContentBlocks.length, 1, 'title and document number stay outside body normalization')
-    assert.equal(state.mainContentBlocks[0].style.firstLine, 36)
-    assert.equal(state.mainContentBlocks[0].style.fontSize, 13)
+    assert.equal(state.mainContentBlocks[0].style.firstLine, 0)
+    assert.deepEqual(state.mainContentBlocks[0], original.mainContentBlocks.at(-1))
+    assert.equal(state.mainContentBlocks[0].runs[0].style.fontSize, 12)
     assert.deepEqual(load('src/lib/normalize-imported-document.ts').normalizeImportedDocument(state), state)
     const blob = await load('src/components/document-editor/exportDocx.ts').createDocxBlob(state)
     const output = await JSZip.loadAsync(await blob.arrayBuffer())
@@ -237,8 +255,8 @@ test('centered minutes titles and the following document number retain their ori
       assert.equal(matches[0].getElementsByTagName('w:jc')[0].getAttribute('w:val'), 'center')
       assert.equal(matches[0].getElementsByTagName('w:ind')[0].getAttribute('w:firstLine'), '0')
     }
-    assert.equal(xml.getElementsByTagName('w:titlePg').length, 1, 'first page uses its own blank header')
-    assert.equal(xml.getElementsByTagName('w:pgNumType')[0].getAttribute('w:start'), '1', 'count page one invisibly so the second physical page is 2')
+    assert.notEqual(xml.getElementsByTagName('w:titlePg')[0]?.getAttribute('w:val'), 'true', 'source has no special first-page header')
+    assert.equal(xml.getElementsByTagName('w:pgNumType')[0].getAttribute('w:start'), '2', 'source page numbering start is preserved')
     const React = require('react')
     const html = require('react-dom/server').renderToStaticMarkup(React.createElement(load('src/components/document-editor/A4Preview.tsx').default, {state}))
     assert.ok(!html.includes('<header'), 'preview hides the page number on page one')
