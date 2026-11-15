@@ -16,6 +16,7 @@ interface SidebarProps {
   onSave: () => void
   onNewDocument: () => void
   onExportDocx: () => void
+  finishTools?: React.ReactNode
   versions: { id: string; created_at: string }[]
   onLoadVersion: (id: string) => void
   onDeleteVersion: (id: string) => void
@@ -37,7 +38,7 @@ const DOC_TYPE_OPTIONS: { value: DocType; label: string }[] = [
 
 export default function Sidebar({
   state, dispatch, agencies, signers,
-  onSave, onNewDocument, onExportDocx,
+  onSave, onNewDocument, onExportDocx, finishTools,
   versions, onLoadVersion, onDeleteVersion,
   isSaving, documentCount, isDriveDocument, isLocalDocument,
 }: SidebarProps) {
@@ -305,7 +306,7 @@ export default function Sidebar({
       </div>
 
       {/* Footer */}
-      <footer className="px-5 py-3.5 border-t-[1.5px] border-[#dde1ef] bg-[#f7f8fc] shrink-0 space-y-2">
+      <footer className="max-h-[55dvh] overflow-y-auto px-5 py-3.5 border-t-[1.5px] border-[#dde1ef] bg-[#f7f8fc] shrink-0 space-y-2">
         <div className="flex gap-2">
           <button onClick={onNewDocument} className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-sm font-semibold bg-[#ec4899] text-white hover:bg-[#db2777] transition-colors">
             <span>+</span> Văn bản mới
@@ -329,9 +330,9 @@ export default function Sidebar({
             ⬆️ Tải mới nhất
           </button>
         </div>
-        <button onClick={onExportDocx} className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-sm font-semibold bg-[#10b981] text-white hover:bg-[#059669] transition-colors">
+        {finishTools || <button onClick={onExportDocx} className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-sm font-semibold bg-[#10b981] text-white hover:bg-[#059669] transition-colors">
           📥 Xuất DOCX
-        </button>
+        </button>}
         <div className="text-center text-xs text-[#6b7597]">{documentCount}/1000 văn bản</div>
       </footer>
     </aside>

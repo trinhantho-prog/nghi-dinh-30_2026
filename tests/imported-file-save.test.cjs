@@ -20,6 +20,7 @@ function editor(source, dirty = true) {
     'next/navigation': { useRouter: () => ({ push: route => calls.routes.push(route) }) },
     './useDocumentReducer': { useDocumentReducer: () => [state, () => {}] },
     './Sidebar': { __esModule: true, default: 'sidebar' },
+    './DocumentFinishTools': { __esModule: true, default: 'finish-tools' },
     './EditorWorkspace': { __esModule: true, default: 'workspace' },
     './MainContentEditor': { __esModule: true, default: 'main-editor' },
     './exportDocx': { createDocxBlob: async () => new Blob(['Word']) },

@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AI_PROVIDERS, AIProvider, readAIConfig } from '@/lib/ai-config'
+import { AI_PROVIDERS, AIProvider, VILAO_MODELS, readAIConfig } from '@/lib/ai-config'
 
 export default function AIConfiguration() {
   const [provider, setProvider] = useState<AIProvider>('gemini')
-  const [keys, setKeys] = useState<Record<AIProvider, string>>({ gemini: '', deepseek: '', anthropic: '' })
+  const [keys, setKeys] = useState<Record<AIProvider, string>>({ gemini: '', deepseek: '', vilao: '', anthropic: '' })
+  const [vilaoModel, setVilaoModel] = useState<string>(VILAO_MODELS[0].value)
   const [ready, setReady] = useState(false)
   const [message, setMessage] = useState('')
 
@@ -13,6 +14,7 @@ export default function AIConfiguration() {
     const timer = setTimeout(() => {
       try {
         setProvider(readAIConfig().provider)
+        setVilaoModel(localStorage.getItem('ai-vilao-model')?.trim() || VILAO_MODELS[0].value)
         setKeys(Object.fromEntries(AI_PROVIDERS.map(item => [item.value, localStorage.getItem(item.storageKey) || ''])) as Record<AIProvider, string>)
         setReady(true)
       } catch {
@@ -24,7 +26,12 @@ export default function AIConfiguration() {
 
   function save() {
     try {
+      if (provider === 'vilao' && (!keys.vilao.trim() || !vilaoModel.trim())) {
+        setMessage('Vui lòng nhập API Key Vilao.ai và mã model muốn sử dụng.')
+        return
+      }
       AI_PROVIDERS.forEach(item => localStorage.setItem(item.storageKey, keys[item.value].trim()))
+      localStorage.setItem('ai-vilao-model', vilaoModel.trim())
       localStorage.setItem('ai-active-provider', provider)
       setMessage('Đã lưu cấu hình AI ✓')
     } catch {
@@ -56,6 +63,16 @@ export default function AIConfiguration() {
             </div>
           ))}
         </div>
+        {provider === 'vilao' && <div className="mt-3 space-y-2 rounded-lg bg-blue-50 p-3">
+          <label htmlFor="ai-vilao-model" className="block text-xs font-semibold text-[#6b7597]">Model trên Vilao.ai</label>
+          <select id="ai-vilao-model" value={vilaoModel} onChange={e => { setVilaoModel(e.target.value); setMessage('') }}
+            className="w-full rounded-lg border border-[#dde1ef] bg-white px-3 py-2 text-sm">
+            {!VILAO_MODELS.some(model => model.value === vilaoModel) && <option value={vilaoModel}>{vilaoModel} (đã lưu)</option>}
+            {VILAO_MODELS.map(model => <option key={model.value} value={model.value}>{model.label} — {model.value}</option>)}
+          </select>
+          <p className="break-all text-xs text-[#6b7597]">Endpoint: https://api.vilao.ai/v1/chat/completions</p>
+          <p className="text-xs text-[#6b7597]">Chọn một trong hai model bạn đã mua trên <a href="https://vilao.ai" target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">Vilao.ai</a>. Cả hai dùng API Key Vilao.ai đã nhập. Bấm Lưu cấu hình AI sau khi đổi model.</p>
+        </div>}
         <button type="button" onClick={save} className="mt-4 w-full rounded-lg bg-[#10b981] py-2.5 text-sm font-semibold text-white hover:bg-[#059669] disabled:opacity-50">Lưu cấu hình AI</button>
       </fieldset>
       <p role="status" className="mt-2 text-xs text-[#1a56b0]">{message}</p>

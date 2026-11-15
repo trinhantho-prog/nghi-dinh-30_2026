@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { DocumentState, Agency, Signer } from '@/types'
 import { useDocumentReducer } from './useDocumentReducer'
 import Sidebar from './Sidebar'
+import DocumentFinishTools from './DocumentFinishTools'
 import EditorWorkspace from './EditorWorkspace'
 import { createDocxBlob, exportDocx } from './exportDocx'
 import { saveAs } from 'file-saver'
@@ -197,7 +198,7 @@ export default function DocumentEditor({
     setCopilotResult('')
     
     try {
-      const { provider: activeProvider, apiKey } = readAIConfig()
+      const { provider: activeProvider, apiKey, model } = readAIConfig()
 
       const prompt = `Yêu cầu chỉnh sửa từ người dùng: ${copilotInstruction.trim()}
 
@@ -224,6 +225,7 @@ Khi liệt kê các ý kiến, luận điểm, giải pháp, nhiệm vụ hoặc
           apiKey: apiKey || undefined,
           prompt: prompt,
           provider: activeProvider,
+          model,
           mode: 'transform'
         }),
       })
@@ -334,6 +336,7 @@ Khi liệt kê các ý kiến, luận điểm, giải pháp, nhiệm vụ hoặc
         onSave={handleSaveVersion}
         onNewDocument={handleNewDocument}
         onExportDocx={handleExportDocx}
+        finishTools={<DocumentFinishTools state={state} onChange={state => dispatch({ type: 'LOAD', state })} onExportDocx={handleExportDocx} />}
         versions={versions}
         onLoadVersion={handleLoadVersion}
         onDeleteVersion={handleDeleteVersion}
