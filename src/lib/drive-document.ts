@@ -31,7 +31,7 @@ export function validateDriveDocument(value: unknown): DocumentState {
           if (!Array.isArray(paragraphs) || paragraphs.length > 1000) throw new Error('Định dạng ô nguồn không hợp lệ.')
           return paragraphs.map(sourceParagraph)
         }))
-        return validateTableLayout({ type: 'table', rows: item.rows, merges: item.merges, cellStyles: item.cellStyles, fontSize: item.fontSize, sourceWidth: item.sourceWidth, widthPercent: item.widthPercent, ...(['left', 'center', 'right'].includes(item.tableAlign) ? { tableAlign: item.tableAlign } : {}), ...(typeof item.borderless === 'boolean' ? { borderless: item.borderless } : {}), ...(cellParagraphs ? { cellParagraphs } : {}), ...(Array.isArray(item.columnWidths) && item.columnWidths.length === item.rows[0].length && item.columnWidths.every((width: unknown) => typeof width === 'number' && Number.isFinite(width) && width > 0) ? { columnWidths: item.columnWidths } : {}) })
+        return validateTableLayout({ type: 'table', rows: item.rows, merges: item.merges, cellStyles: item.cellStyles, fontSize: item.fontSize, sourceWidth: item.sourceWidth, widthPercent: item.widthPercent, leftPercent: item.leftPercent, ...(['left', 'center', 'right'].includes(item.tableAlign) ? { tableAlign: item.tableAlign } : {}), ...(typeof item.borderless === 'boolean' ? { borderless: item.borderless } : {}), ...(cellParagraphs ? { cellParagraphs } : {}), ...(Array.isArray(item.columnWidths) && item.columnWidths.length === item.rows[0].length && item.columnWidths.every((width: unknown) => typeof width === 'number' && Number.isFinite(width) && width > 0) ? { columnWidths: item.columnWidths } : {}) })
       }
       throw new Error('Bảng hoặc đoạn văn không hợp lệ.')
     })

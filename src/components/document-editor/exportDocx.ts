@@ -173,6 +173,7 @@ function createTableBlock(block: Extract<MainContentBlock, { type: 'table' }>, f
   const scale = tableFontScale(block, contentWidth / 15)
   return new Table({
     width: { size: block.widthPercent ?? 100, type: WidthType.PERCENTAGE },
+    ...(block.leftPercent === undefined ? {} : { alignment: AlignmentType.LEFT, indent: { size: Math.round(contentWidth * block.leftPercent / 100), type: WidthType.DXA } }),
     layout: TableLayoutType.FIXED,
     ...(block.borderless ? { borders: { top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE }, insideHorizontal: { style: BorderStyle.NONE }, insideVertical: { style: BorderStyle.NONE } } } : {}),
     columnWidths: widths.map(width => Math.round(tableWidth * width / 100)),

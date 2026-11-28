@@ -302,7 +302,7 @@ export default function A4Preview({ state, highlightWords = [], onWordDoubleClic
                 // Bảng từ Excel: không có khoảng trống trên/dưới (margin=0)
                 <table
                   key={i}
-                  style={{ width: `${block.widthPercent ?? 100}%`, tableLayout: 'fixed', borderCollapse: 'collapse', margin: '0', textIndent: 0 }}
+                  style={{ width: `${block.widthPercent ?? 100}%`, tableLayout: 'fixed', borderCollapse: 'collapse', margin: '0', marginLeft: block.leftPercent === undefined ? undefined : `${block.leftPercent}%`, textIndent: 0 }}
                 >
                   <colgroup>{normalizeColumnWidths(block.columnWidths, block.rows[0]?.length || 0).map((width, column) => <col key={column} style={{ width: `${width}%` }} />)}</colgroup>
                   <tbody>

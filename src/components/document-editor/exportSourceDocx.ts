@@ -67,7 +67,7 @@ function table(block: MainContentTableBlock, pageWidth: number, keepTogether = f
   const columns = normalizeColumnWidths(block.columnWidths, block.rows[0].length)
   const border = { style: block.borderless ? BorderStyle.NONE : BorderStyle.SINGLE, size: 4, color: '000000' }
   return new Table({
-    layout: TableLayoutType.FIXED, alignment: alignment(block.tableAlign), width: { size: Math.round(width), type: WidthType.DXA }, columnWidths: columns.map(value => Math.round(value / 100 * width)),
+    layout: TableLayoutType.FIXED, alignment: alignment(block.leftPercent === undefined ? block.tableAlign : 'left'), ...(block.leftPercent === undefined ? {} : { indent: { size: Math.round(pageWidth * 20 * block.leftPercent / 100), type: WidthType.DXA } }), width: { size: Math.round(width), type: WidthType.DXA }, columnWidths: columns.map(value => Math.round(value / 100 * width)),
     borders: { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border },
     rows: block.rows.map((row, r) => new TableRow({ ...(keepTogether ? { cantSplit: true } : {}), children: row.flatMap((text, c) => {
       const layout = tableCellLayout(block, r, c)

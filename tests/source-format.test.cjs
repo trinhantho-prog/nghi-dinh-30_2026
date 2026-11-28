@@ -966,3 +966,64 @@ for (const imported of [false, true]) {
     assert.strictEqual(state.mainContentBlocks[4], image)
   })
 }
+
+test('left table edge keeps the right edge fixed, clamps to page limits, cancels and supports keyboard and reset', () => {
+  const React = require('react')
+  const { load } = harness(undefined, { ...React, useMemo: fn => fn(), useRef: current => ({ current }), useState: initial => [initial, () => {}], useEffect: () => {} })
+  const table = { type: 'table', rows: [['A', 'B']], columnWidths: [30, 70], cellStyles: [[{ bold: true }, {}]] }
+  let state = { ...load('src/types/index.ts').DEFAULT_DOCUMENT_STATE, mainContentBlocks: [table] }
+  const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)]
+  const handle = label => elements(load('src/components/document-editor/MainContentEditor.tsx').default({ state, editorRef: { current: null }, onChange: blocks => { state = { ...state, mainContentBlocks: blocks } } })).find(node => node.props['aria-label'] === label).props
+  const start = handle('Cạnh trái bảng 1')
+  start.onPointerDown({ button: 0, clientX: 0, pointerId: 1, preventDefault() {}, currentTarget: { focus() {}, setPointerCapture() {}, parentElement: { getBoundingClientRect: () => ({ width: 500 }), parentElement: { getBoundingClientRect: () => ({ width: 500 }) } } } })
+  start.onPointerMove({ clientX: 100 })
+  assert.equal(state.mainContentBlocks[0].leftPercent, 20)
+  assert.equal(state.mainContentBlocks[0].widthPercent, 80)
+  assert.deepEqual(state.mainContentBlocks[0].rows, table.rows)
+  assert.deepEqual(state.mainContentBlocks[0].columnWidths, table.columnWidths)
+  assert.deepEqual(state.mainContentBlocks[0].cellStyles, table.cellStyles)
+  start.onPointerMove({ clientX: 800 })
+  assert.equal(state.mainContentBlocks[0].leftPercent, 80)
+  assert.equal(state.mainContentBlocks[0].widthPercent, 20)
+  start.onPointerMove({ clientX: -100 })
+  assert.equal(state.mainContentBlocks[0].leftPercent, 0)
+  assert.equal(state.mainContentBlocks[0].widthPercent, 100)
+  start.onPointerCancel()
+  assert.equal(state.mainContentBlocks[0].leftPercent, undefined)
+  assert.equal(state.mainContentBlocks[0].widthPercent, undefined)
+  handle('Cạnh trái bảng 1').onKeyDown({ key: 'ArrowRight', shiftKey: true, preventDefault() {} })
+  assert.equal(state.mainContentBlocks[0].leftPercent, 5)
+  assert.equal(state.mainContentBlocks[0].widthPercent, 95)
+  handle('Độ rộng bảng 1').onKeyDown({ key: 'ArrowRight', shiftKey: true, preventDefault() {} })
+  assert.equal(state.mainContentBlocks[0].leftPercent, 5)
+  assert.equal(state.mainContentBlocks[0].widthPercent, 95, 'right edge cannot cross the page boundary')
+  handle('Cạnh trái bảng 1').onDoubleClick()
+  assert.equal(state.mainContentBlocks[0].leftPercent, 0)
+  assert.equal(state.mainContentBlocks[0].widthPercent, 100)
+})
+
+test('table left offset survives Drive validation, both A4 previews and both Word exports', async () => {
+  const { load } = harness()
+  const React = require('react')
+  const initial = load('src/types/index.ts').DEFAULT_DOCUMENT_STATE
+  for (const sourceLayout of [undefined, { width: 595, height: 842, left: 60, right: 40, top: 40, bottom: 40 }]) {
+    const state = load('src/lib/drive-document.ts').validateDriveDocument({ ...initial, sourceLayout, mainContentBlocks: [{ type: 'table', widthPercent: 60, leftPercent: 20, tableAlign: 'center', rows: [['Cạnh trái', 'Giữ nguyên']], columnWidths: [30, 70] }] })
+    assert.equal(state.mainContentBlocks[0].leftPercent, 20)
+    const preview = require('react-dom/server').renderToStaticMarkup(React.createElement(load('src/components/document-editor/A4Preview.tsx').default, { state }))
+    assert.match(preview, sourceLayout ? /margin-left:99pt/ : /margin-left:20%/)
+    const zip = await JSZip.loadAsync(await (await load('src/components/document-editor/exportDocx.ts').createDocxBlob(state)).arrayBuffer())
+    const xml = new dom.window.DOMParser().parseFromString(await zip.file('word/document.xml').async('string'), 'application/xml')
+    const table = [...xml.getElementsByTagName('w:tbl')].find(node => node.textContent.includes('Cạnh trái'))
+    const indent = table.getElementsByTagName('w:tblInd')[0]
+    assert.ok(indent)
+    assert.equal(indent.getAttribute('w:type'), 'dxa')
+    assert.ok(Number(indent.getAttribute('w:w')) > 0)
+    if (sourceLayout) assert.equal(Number(indent.getAttribute('w:w')), 1980)
+    assert.equal(table.getElementsByTagName('w:jc')[0].getAttribute('w:val'), 'left')
+  }
+  const validate = load('src/lib/drive-document.ts').validateDriveDocument
+  for (const invalid of [-1, 99, Infinity]) {
+    const state = validate({ ...initial, mainContentBlocks: [{ type: 'table', rows: [['A']], widthPercent: 60, leftPercent: invalid }] })
+    assert.equal(state.mainContentBlocks[0].leftPercent, undefined)
+  }
+})
