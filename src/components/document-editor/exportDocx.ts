@@ -169,12 +169,13 @@ function createLegalBasisParagraph(text: string, fontSize = 28) {
 
 function createTableBlock(block: Extract<MainContentBlock, { type: 'table' }>, fontSize = 28, contentWidth = cmToTwip(16.5)) {
   const widths = normalizeColumnWidths(block.columnWidths, block.rows[0]?.length || 0)
+  const tableWidth = contentWidth * (block.widthPercent ?? 100) / 100
   const scale = tableFontScale(block, contentWidth / 15)
   return new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
+    width: { size: block.widthPercent ?? 100, type: WidthType.PERCENTAGE },
     layout: TableLayoutType.FIXED,
     ...(block.borderless ? { borders: { top: { style: BorderStyle.NONE }, bottom: { style: BorderStyle.NONE }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.NONE }, insideHorizontal: { style: BorderStyle.NONE }, insideVertical: { style: BorderStyle.NONE } } } : {}),
-    columnWidths: widths.map(width => Math.round(contentWidth * width / 100)),
+    columnWidths: widths.map(width => Math.round(tableWidth * width / 100)),
     // spacing trước/sau bảng = 0 để không có khoảng trống
     rows: block.rows.map((row, r) => new TableRow({
       children: row.flatMap((cell, column) => {

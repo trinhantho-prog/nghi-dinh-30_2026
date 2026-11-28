@@ -1,3 +1,7 @@
+export function tableWidthPercent(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(20, Math.min(100, value)) : 100
+}
+
 export function normalizeColumnWidths(widths: number[] | undefined, count: number): number[] {
   const values = Array.from({ length: count }, (_, i) => {
     const value = widths?.[i]

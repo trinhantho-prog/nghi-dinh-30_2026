@@ -6,10 +6,11 @@ import { getEffectiveMainContentBlocks, parseClipboardTable, parseTabularText } 
 import AutoSizeTableCell from './AutoSizeTableCell'
 import AutoSizeParagraph from './AutoSizeParagraph'
 import TableFontControls from './TableFontControls'
-import { normalizeColumnWidths, resizeColumnBoundary } from './tableSizing'
+import { normalizeColumnWidths, resizeColumnBoundary, tableWidthPercent } from './tableSizing'
 import { CellRange, alignTableCells, changeTableStructure, expandCellRange, formatTableCellFont, mergeTableCells, pasteTableInto, tableCellLayout, unmergeTableCells, visibleTableCells } from '@/lib/table-layout'
 import { MAX_DOCUMENT_DATA_LENGTH, clipboardImageBlock, matchPreviousImageLayout } from '@/lib/document-image'
 import { editSourceParagraph } from '@/lib/source-format'
+import { lowercaseUppercaseParagraphs } from '@/lib/paragraph-case'
 
 const buttonClass = 'rounded border border-[#c8d0e8] bg-white px-2 py-1 text-xs text-[#1a56b0] hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-40'
 const emptyRows = (rows: number, columns: number) => Array.from({ length: rows }, () => Array<string>(columns).fill(''))
@@ -44,6 +45,8 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
   const selection = useRef({ block: 0, start: 0, end: 0 })
   const pickerRef = useRef<HTMLDetailsElement>(null)
   const drag = useRef<{ block: number; column: number; startX: number; width: number; widths: number[] } | null>(null)
+  const tableDrag = useRef<{ block: number; startX: number; available: number; width: number; original?: number } | null>(null)
+  const editedParagraph = useRef<number | null>(null)
   useEffect(() => {
     contentRef.current = content
     if (pendingImageFocus.current !== null) {
@@ -204,6 +207,10 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
     onChange(content.map((block, i) => i === index && block.type === 'table' ? { ...block, columnWidths: widths } : block))
   }
 
+  function updateTableWidth(index: number, widthPercent: number | undefined) {
+    onChange(contentRef.current.map((block, i) => i === index && block.type === 'table' ? { ...block, widthPercent: widthPercent === undefined ? undefined : tableWidthPercent(widthPercent) } : block))
+  }
+
   function fitColumns(index: number) {
     const table = editorRef.current?.querySelector<HTMLTableElement>(`[data-table="${index}"]`)
     const block = content[index]
@@ -295,11 +302,25 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
           }}>Xóa đoạn</button></div>
           <AutoSizeParagraph data-paragraph={index} aria-label={`Đoạn văn ${index + 1}`} value={block.text}
             onSelect={e => { selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd } }}
-            onFocus={e => { selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd } }}
-            onChange={e => onChange(content.map((item, i) => i === index ? editSourceParagraph(block, e.target.value) : item))}
+            onFocus={e => { editedParagraph.current = null; selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd } }}
+            onChange={e => { editedParagraph.current = index; onChange(content.map((item, i) => i === index ? editSourceParagraph(block, e.target.value) : item)) }}
+            onBlur={e => {
+              if (editedParagraph.current !== index) return
+              editedParagraph.current = null
+              const text = lowercaseUppercaseParagraphs(e.currentTarget.value)
+              if (text !== block.text) onChange(content.map((item, i) => i === index ? editSourceParagraph(block, text) : item))
+            }}
             onPaste={e => {
               const rows = parseClipboardTable(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'))
-              if (rows) { e.preventDefault(); selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; insertTable(rows) }
+              if (rows) { e.preventDefault(); selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; insertTable(rows); return }
+              const pasted = e.clipboardData.getData('text/plain')
+              const lower = lowercaseUppercaseParagraphs(pasted)
+              if (pasted !== lower) {
+                e.preventDefault()
+                const input = e.currentTarget, start = input.selectionStart, end = input.selectionEnd
+                onChange(content.map((item, i) => i === index ? editSourceParagraph(block, block.text.slice(0, start) + lower + block.text.slice(end)) : item))
+                requestAnimationFrame(() => input.setSelectionRange(start + lower.length, start + lower.length))
+              }
             }}
             className="block w-full resize-none overflow-hidden rounded p-2 text-[0.9rem] leading-relaxed focus:bg-white focus:outline-2 focus:outline-blue-200"
             style={{ fontFamily: '"Times New Roman", Times, serif' }} placeholder="Nhập nội dung chính của văn bản..." />
@@ -373,7 +394,7 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
                 onChange(content.map((item, i) => i === index ? next : item))
               }} />
             <div className="overflow-x-auto">
-              <div className="relative" style={{ minWidth: Math.max(240, block.sourceWidth || block.rows[0].length * 60) }}>
+              <div className="relative" style={{ width: `${tableWidthPercent(block.widthPercent)}%`, minWidth: block.widthPercent === undefined ? Math.max(240, block.sourceWidth || block.rows[0].length * 60) : undefined }}>
               <table data-table={index} className="w-full table-fixed border-collapse">
                 <colgroup>{normalizeColumnWidths(block.columnWidths, block.rows[0].length).map((width, c) => <col key={c} style={{ width: `${width}%` }} />)}</colgroup>
                 <tbody>
@@ -407,6 +428,35 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
                     className="block w-full resize-none overflow-hidden bg-transparent text-black focus:bg-blue-50 focus:outline-2 focus:-outline-offset-2 focus:outline-blue-500" style={{ fontFamily: layout.style.fontFamily || 'Times New Roman', fontSize: `${layout.style.fontSize || block.fontSize || (state.sourceLayout ? 11 : state.docType === 'bien-ban' ? 13 : 14)}pt`, fontWeight: layout.style.bold ? 'bold' : 'normal', textAlign: layout.style.align || 'left', color: layout.style.color, padding: block.fontSize ? '2px 3px' : '8px', lineHeight: block.fontSize ? 1.15 : '20px' }} />
                 </td>})}</tr>)}
               </tbody></table>
+              <div role="separator" aria-orientation="vertical" aria-label={`Độ rộng bảng ${index + 1}`} aria-valuemin={20} aria-valuemax={100} aria-valuenow={Math.round(tableWidthPercent(block.widthPercent))} tabIndex={0}
+                title="Kéo cạnh phải để đổi độ rộng bảng. Dùng phím ← →; nhấp đúp để rộng hết trang."
+                className="absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none border-r-2 border-blue-500 bg-blue-400/20 hover:bg-blue-400/60 focus:bg-blue-400/60 focus:outline-2 focus:outline-blue-600"
+                onPointerDown={e => {
+                  if (e.button !== 0) return
+                  e.preventDefault()
+                  e.currentTarget.focus()
+                  const table = e.currentTarget.parentElement!, available = table.parentElement!.getBoundingClientRect().width
+                  if (available <= 0) return
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  tableDrag.current = { block: index, startX: e.clientX, available, width: table.getBoundingClientRect().width / available * 100, original: block.widthPercent }
+                }}
+                onPointerMove={e => {
+                  const start = tableDrag.current
+                  if (start?.block === index) updateTableWidth(index, start.width + (e.clientX - start.startX) / start.available * 100)
+                }}
+                onPointerUp={() => { tableDrag.current = null }}
+                onPointerCancel={() => {
+                  const start = tableDrag.current
+                  if (start?.block === index) updateTableWidth(index, start.original)
+                  tableDrag.current = null
+                }}
+                onLostPointerCapture={() => { tableDrag.current = null }}
+                onDoubleClick={() => updateTableWidth(index, 100)}
+                onKeyDown={e => {
+                  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+                  e.preventDefault()
+                  updateTableWidth(index, tableWidthPercent(block.widthPercent) + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 5 : 1))
+                }} />
               {normalizeColumnWidths(block.columnWidths, block.rows[0].length).slice(0, -1).map((width, c, widths) => (
                 <div key={c} role="separator" aria-orientation="vertical" aria-label={`Độ rộng cột ${c + 1} của bảng ${index + 1}`} aria-valuenow={Math.round(width)} tabIndex={0}
                   title="Kéo để đổi độ rộng cột; nhấp đúp để vừa nội dung. Dùng phím ← → để điều chỉnh."
@@ -436,7 +486,7 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
               ))}
               </div>
             </div>
-            <p className="mt-2 text-[11px] text-slate-500">Kéo chuột qua nhiều ô hoặc Shift+nhấp để chọn vùng → Gộp ô / Tách ô. Nội dung được giữ trong ô đầu khi tách. Kéo đường biên để đổi độ rộng cột. Tab để chuyển ô.</p>
+            <p className="mt-2 text-[11px] text-slate-500">Kéo chuột qua nhiều ô hoặc Shift+nhấp để chọn vùng → Gộp ô / Tách ô. Nội dung được giữ trong ô đầu khi tách. Kéo đường biên để đổi độ rộng cột; kéo thanh xanh bên phải để đổi độ rộng bảng. Tab để chuyển ô.</p>
             <button type="button" className={`${buttonClass} mt-2`} onClick={() => {
               if (content[index + 1]?.type === 'paragraph') {
                 requestAnimationFrame(() => editorRef.current?.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Đoạn văn"]')[content.slice(0, index + 1).filter(item => item.type === 'paragraph').length]?.focus())

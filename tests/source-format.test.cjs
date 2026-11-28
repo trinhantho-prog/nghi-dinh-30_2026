@@ -814,3 +814,83 @@ test('local and Drive files offer a numbering checkbox that updates the saved do
     assert.equal(changes.at(-1).value, 'source')
   }
 })
+
+test('uppercase Vietnamese paragraphs become lowercase while mixed case, numbers and spacing remain intact', () => {
+  const { lowercaseUppercaseParagraphs } = harness().load('src/lib/paragraph-case.ts')
+  assert.equal(lowercaseUppercaseParagraphs('  ĐỀ NGHỊ TRIỂN KHAI.  \nNội dung của UBND\n123 / 2026\nĐA\u0302Y LA\u0300 ĐOA\u0323N VA\u0306N'), '  đề nghị triển khai.  \nNội dung của UBND\n123 / 2026\nđa\u0302y la\u0300 đoa\u0323n va\u0306n')
+  assert.equal(lowercaseUppercaseParagraphs(''), '')
+})
+
+test('paragraph typing converts on blur and plain uppercase paste preserves surrounding text and formatting', () => {
+  const React = require('react')
+  const { load } = harness(undefined, { ...React, useMemo: fn => fn(), useRef: current => ({ current }), useState: initial => [initial, () => {}], useEffect: () => {} })
+  const initial = load('src/types/index.ts').DEFAULT_DOCUMENT_STATE
+  let state = { ...initial, sourceLayout: { width: 595, height: 842, left: 60, right: 40, top: 40, bottom: 40 }, mainContentBlocks: [{ type: 'paragraph', text: 'ĐỀ NGHỊ THỰC HIỆN', style: { fontFamily: 'Arial', fontSize: 13, bold: true } }] }
+  const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)]
+  const render = () => elements(load('src/components/document-editor/MainContentEditor.tsx').default({ state, editorRef: { current: null }, onChange: blocks => { state = { ...state, mainContentBlocks: blocks } } }))
+  const paragraph = render().find(node => node.props['data-paragraph'] === 0).props
+  paragraph.onBlur({ currentTarget: { value: 'ĐỀ NGHỊ THỰC HIỆN' } })
+  assert.equal(state.mainContentBlocks[0].text, 'ĐỀ NGHỊ THỰC HIỆN', 'opening existing uppercase content does not modify it')
+  paragraph.onChange({ target: { value: 'ĐỀ NGHỊ THỰC HIỆN' } })
+  paragraph.onBlur({ currentTarget: { value: 'ĐỀ NGHỊ THỰC HIỆN' } })
+  assert.equal(state.mainContentBlocks[0].text, 'đề nghị thực hiện')
+  assert.deepEqual(state.mainContentBlocks[0].style, { fontFamily: 'Arial', fontSize: 13, bold: true })
+  state.mainContentBlocks[0].text = 'Trước  sau'
+  let prevented = false, caret
+  const previousFrame = global.requestAnimationFrame
+  global.requestAnimationFrame = fn => fn()
+  try {
+    render().find(node => node.props['data-paragraph'] === 0).props.onPaste({
+      clipboardData: { getData: type => type === 'text/plain' ? 'NỘI DUNG' : '' },
+      currentTarget: { selectionStart: 6, selectionEnd: 6, setSelectionRange: start => { caret = start } },
+      preventDefault: () => { prevented = true },
+    })
+  } finally { global.requestAnimationFrame = previousFrame }
+  assert.ok(prevented)
+  assert.equal(state.mainContentBlocks[0].text, 'Trước nội dung sau')
+  assert.equal(caret, 14)
+})
+
+test('right table edge supports dragging, cancellation, keyboard sizing and resetting without changing cells or column proportions', () => {
+  const React = require('react')
+  const { load } = harness(undefined, { ...React, useMemo: fn => fn(), useRef: current => ({ current }), useState: initial => [initial, () => {}], useEffect: () => {} })
+  const table = { type: 'table', rows: [['A', 'B']], columnWidths: [30, 70] }
+  let state = { ...load('src/types/index.ts').DEFAULT_DOCUMENT_STATE, mainContentBlocks: [table] }
+  const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)]
+  const handle = () => elements(load('src/components/document-editor/MainContentEditor.tsx').default({ state, editorRef: { current: null }, onChange: blocks => { state = { ...state, mainContentBlocks: blocks } } })).find(node => node.props['aria-label'] === 'Độ rộng bảng 1').props
+  const start = handle()
+  start.onPointerDown({ button: 0, clientX: 500, pointerId: 1, preventDefault() {}, currentTarget: { focus() {}, setPointerCapture() {}, parentElement: { getBoundingClientRect: () => ({ width: 500 }), parentElement: { getBoundingClientRect: () => ({ width: 500 }) } } } })
+  start.onPointerMove({ clientX: 300 })
+  assert.equal(state.mainContentBlocks[0].widthPercent, 60)
+  assert.deepEqual(state.mainContentBlocks[0].rows, table.rows)
+  assert.deepEqual(state.mainContentBlocks[0].columnWidths, [30, 70])
+  start.onPointerMove({ clientX: -100 })
+  assert.equal(state.mainContentBlocks[0].widthPercent, 20)
+  start.onPointerCancel()
+  assert.equal(state.mainContentBlocks[0].widthPercent, undefined)
+  handle().onKeyDown({ key: 'ArrowLeft', shiftKey: true, preventDefault() {} })
+  assert.equal(state.mainContentBlocks[0].widthPercent, 95)
+  handle().onDoubleClick()
+  assert.equal(state.mainContentBlocks[0].widthPercent, 100)
+})
+
+test('resized table widths survive Drive saving, A4 preview and both Word export paths', async () => {
+  const { load } = harness()
+  const React = require('react')
+  const initial = load('src/types/index.ts').DEFAULT_DOCUMENT_STATE
+  for (const sourceLayout of [undefined, { width: 595, height: 842, left: 60, right: 40, top: 40, bottom: 40 }]) {
+    const state = load('src/lib/drive-document.ts').validateDriveDocument({ ...initial, sourceLayout, mainContentBlocks: [{ type: 'table', widthPercent: 60, rows: [['Cột A', 'Cột B']], columnWidths: [30, 70] }] })
+    assert.equal(state.mainContentBlocks[0].widthPercent, 60)
+    const html = require('react-dom/server').renderToStaticMarkup(React.createElement(load('src/components/document-editor/A4Preview.tsx').default, { state }))
+    assert.match(html, sourceLayout ? /width:297pt/ : /width:60%/)
+    const zip = await JSZip.loadAsync(await (await load('src/components/document-editor/exportDocx.ts').createDocxBlob(state)).arrayBuffer())
+    const xml = new dom.window.DOMParser().parseFromString(await zip.file('word/document.xml').async('string'), 'application/xml')
+    const table = [...xml.getElementsByTagName('w:tbl')].find(node => node.textContent.includes('Cột A'))
+    const width = table.getElementsByTagName('w:tblW')[0]
+    assert.equal(width.getAttribute('w:type'), sourceLayout ? 'dxa' : 'pct')
+    const rawWidth = width.getAttribute('w:w')
+    assert.equal(rawWidth.endsWith('%') ? parseFloat(rawWidth) * 50 : Number(rawWidth), sourceLayout ? 5940 : 3000)
+    const columns = [...table.getElementsByTagName('w:gridCol')].map(node => Number(node.getAttribute('w:w')))
+    assert.ok(Math.abs(columns[0] / columns[1] - 3 / 7) < 0.001)
+  }
+})

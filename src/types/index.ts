@@ -23,6 +23,7 @@ export type MainContentTableBlock = {
   type: 'table'
   rows: string[][]
   columnWidths?: number[] // Relative column widths, normalized to percentages when rendered.
+  widthPercent?: number // Explicit table width relative to the document text area.
   merges?: TableCellMerge[]
   cellStyles?: TableCellStyle[][]
   fontSize?: number // Points in the source spreadsheet.

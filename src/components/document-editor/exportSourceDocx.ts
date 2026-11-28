@@ -63,7 +63,7 @@ function paragraph(p: MainContentParagraphBlock, keepNext = false, keepLines = f
 }
 
 function table(block: MainContentTableBlock, pageWidth: number, keepTogether = false, keepAfter = false) {
-  const width = (block.sourceWidth ? block.sourceWidth * 3 / 4 : pageWidth) * 20
+  const width = (block.widthPercent !== undefined ? pageWidth * block.widthPercent / 100 : block.sourceWidth ? block.sourceWidth * 3 / 4 : pageWidth) * 20
   const columns = normalizeColumnWidths(block.columnWidths, block.rows[0].length)
   const border = { style: block.borderless ? BorderStyle.NONE : BorderStyle.SINGLE, size: 4, color: '000000' }
   return new Table({

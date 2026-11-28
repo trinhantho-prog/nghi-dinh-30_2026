@@ -98,7 +98,7 @@ export function validateTableLayout(block: MainContentTableBlock): MainContentTa
     if (typeof value.fontSize === 'number' && Number.isFinite(value.fontSize) && value.fontSize >= 6 && value.fontSize <= 36) style.fontSize = value.fontSize
     return style
   }) : []) : undefined
-  return { ...block, ...(block.merges ? { merges } : {}), ...(styles ? { cellStyles: styles } : {}), ...(typeof block.fontSize === 'number' && Number.isFinite(block.fontSize) && block.fontSize >= 6 && block.fontSize <= 36 ? { fontSize: block.fontSize } : { fontSize: undefined }), ...(typeof block.sourceWidth === 'number' && Number.isFinite(block.sourceWidth) && block.sourceWidth > 0 && block.sourceWidth < 100_000 ? { sourceWidth: block.sourceWidth } : { sourceWidth: undefined }) }
+  return { ...block, widthPercent: typeof block.widthPercent === 'number' && Number.isFinite(block.widthPercent) && block.widthPercent >= 20 && block.widthPercent <= 100 ? block.widthPercent : undefined, ...(block.merges ? { merges } : {}), ...(styles ? { cellStyles: styles } : {}), ...(typeof block.fontSize === 'number' && Number.isFinite(block.fontSize) && block.fontSize >= 6 && block.fontSize <= 36 ? { fontSize: block.fontSize } : { fontSize: undefined }), ...(typeof block.sourceWidth === 'number' && Number.isFinite(block.sourceWidth) && block.sourceWidth > 0 && block.sourceWidth < 100_000 ? { sourceWidth: block.sourceWidth } : { sourceWidth: undefined }) }
 }
 
 export function changeTableStructure(block: MainContentTableBlock, axis: 'row' | 'column', index: number, remove: boolean): MainContentTableBlock {
