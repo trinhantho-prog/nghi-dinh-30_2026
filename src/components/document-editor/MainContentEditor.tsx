@@ -22,13 +22,7 @@ interface Props {
 }
 
 export default function MainContentEditor({ state, onChange, editorRef }: Props) {
-  const blocks = useMemo(() => getEffectiveMainContentBlocks(state).reduce<MainContentBlock[]>((result, block) => {
-    const previous = result[result.length - 1]
-    if (!state.sourceLayout && block.type === 'paragraph' && previous?.type === 'paragraph') {
-      result[result.length - 1] = { type: 'paragraph', text: `${previous.text}\n${block.text}` }
-    } else result.push(block)
-    return result
-  }, []), [state])
+  const blocks = useMemo(() => getEffectiveMainContentBlocks(state), [state])
   const content = useMemo<MainContentBlock[]>(() => blocks.length || state.sourceLayout ? blocks : [{ type: 'paragraph', text: '' }], [blocks, state.sourceLayout])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [size, setSize] = useState({ rows: 3, columns: 3 })
@@ -39,7 +33,7 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
   const [pasteMessage, setPasteMessage] = useState('')
   const [cellSelection, setCellSelection] = useState<{ block: number; range: CellRange; anchor: { row: number; column: number } } | null>(null)
   const contentRef = useRef(content)
-  const pendingImageFocus = useRef<number | null>(null)
+  const pendingParagraphFocus = useRef<number | null>(null)
   const stopSelection = useRef<(() => void) | null>(null)
   const cellDrag = useRef(false)
   const selection = useRef({ block: 0, start: 0, end: 0 })
@@ -49,9 +43,9 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
   const editedParagraph = useRef<number | null>(null)
   useEffect(() => {
     contentRef.current = content
-    if (pendingImageFocus.current !== null) {
-      const index = pendingImageFocus.current
-      pendingImageFocus.current = null
+    if (pendingParagraphFocus.current !== null) {
+      const index = pendingParagraphFocus.current
+      pendingParagraphFocus.current = null
       selection.current = { block: index, start: 0, end: 0 }
       const input = editorRef.current?.querySelector<HTMLTextAreaElement>(`[data-paragraph="${index}"]`)
       input?.focus()
@@ -115,7 +109,7 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
         afterIndex = index + images.length
       }
       if (JSON.stringify(next).length > MAX_DOCUMENT_DATA_LENGTH - 20_000) throw new Error('Văn bản có quá nhiều ảnh. Hãy chụp vùng nhỏ hơn hoặc xóa bớt ảnh.')
-      pendingImageFocus.current = afterIndex
+      pendingParagraphFocus.current = afterIndex
       onChange(next)
       setCellSelection(null)
       setPasteMessage('Đã dán ảnh chụp màn hình. Có thể chỉnh độ rộng và căn ảnh ngay bên dưới.')
@@ -240,6 +234,35 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
     setCellSelection(null)
   }
 
+  function insertParagraph(anchor: number, position: 'before' | 'after') {
+    const current = contentRef.current
+    const paragraph = current[anchor]
+    if (paragraph?.type !== 'paragraph') return
+    const index = position === 'before' ? anchor : anchor + 1
+    const next: MainContentBlock[] = [...current.slice(0, index), {
+      type: 'paragraph', text: '',
+      ...(paragraph.style ? { style: { ...paragraph.style, pageBreakBefore: false } } : {}),
+    }, ...current.slice(index)]
+    pendingParagraphFocus.current = index
+    editedParagraph.current = null
+    setActiveCell({ block: -1, row: 0, column: 0 })
+    setCellSelection(null)
+    onChange(next)
+  }
+
+  function removeParagraph(index: number, anchor = index) {
+    const current = contentRef.current
+    if (current[index]?.type !== 'paragraph') return
+    const next = current.filter((_, i) => i !== index)
+    const focusIndex = Math.max(0, Math.min(anchor > index ? anchor - 1 : anchor, next.length - 1))
+    selection.current = { block: focusIndex, start: 0, end: 0 }
+    pendingParagraphFocus.current = next[focusIndex]?.type === 'paragraph' ? focusIndex : null
+    editedParagraph.current = null
+    setActiveCell({ block: -1, row: 0, column: 0 })
+    setCellSelection(null)
+    onChange(next)
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col text-[#1a1f36]" onPasteCapture={e => {
       const files = Array.from(e.clipboardData.items).filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter((file): file is File => Boolean(file))
@@ -294,12 +317,13 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
       <div ref={editorRef} className="flex-1 overflow-y-auto bg-white/80 p-5" aria-label="Nội dung chính">
         {content.map((block, index) => block.type === 'paragraph' ? (
           <div key={index} className="group relative mb-2 rounded border border-transparent focus-within:border-blue-200 hover:border-slate-200">
-          <div className="flex justify-end px-2 pt-1"><button type="button" aria-label={`Xóa đoạn văn ${index + 1}`} className={`${buttonClass} text-red-600`} onClick={() => {
-            onChange(content.filter((_, i) => i !== index))
-            selection.current = { block: Math.max(0, index - 1), start: 0, end: 0 }
-            setActiveCell({ block: -1, row: 0, column: 0 })
-            setCellSelection(null)
-          }}>Xóa đoạn</button></div>
+          <div role="group" aria-label={`Thao tác đoạn văn ${index + 1}`} className="flex flex-wrap justify-end gap-1 px-2 pt-1">
+            <button type="button" aria-label={`Thêm đoạn văn phía trên đoạn ${index + 1}`} className={buttonClass} onClick={() => insertParagraph(index, 'before')}>+ Đoạn trên</button>
+            <button type="button" aria-label={`Thêm đoạn văn phía dưới đoạn ${index + 1}`} className={buttonClass} onClick={() => insertParagraph(index, 'after')}>+ Đoạn dưới</button>
+            <button type="button" aria-label={`Xóa đoạn văn phía trên đoạn ${index + 1}`} disabled={content[index - 1]?.type !== 'paragraph'} className={`${buttonClass} text-red-600`} onClick={() => removeParagraph(index - 1, index)}>Xóa đoạn trên</button>
+            <button type="button" aria-label={`Xóa đoạn văn phía dưới đoạn ${index + 1}`} disabled={content[index + 1]?.type !== 'paragraph'} className={`${buttonClass} text-red-600`} onClick={() => removeParagraph(index + 1, index)}>Xóa đoạn dưới</button>
+            <button type="button" aria-label={`Xóa đoạn văn ${index + 1}`} className={`${buttonClass} text-red-600`} onClick={() => removeParagraph(index)}>Xóa đoạn</button>
+          </div>
           <AutoSizeParagraph data-paragraph={index} aria-label={`Đoạn văn ${index + 1}`} value={block.text}
             onSelect={e => { selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd } }}
             onFocus={e => { editedParagraph.current = null; selection.current = { block: index, start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd } }}
@@ -498,7 +522,7 @@ export default function MainContentEditor({ state, onChange, editorRef }: Props)
           </section>
         ))}
         <button type="button" className={`${buttonClass} mt-2`} onClick={() => {
-          pendingImageFocus.current = content.length
+          pendingParagraphFocus.current = content.length
           onChange([...content, { type: 'paragraph', text: '' }])
         }}>+ Thêm đoạn văn</button>
       </div>

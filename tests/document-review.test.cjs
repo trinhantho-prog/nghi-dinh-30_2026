@@ -152,3 +152,115 @@ test('Vilao errors remain actionable without echoing upstream secrets or treatin
     }
   } finally { console.error = originalError }
 })
+
+test('format review includes document fields, source layout and text without sending image data', () => {
+  const state = { ...document(), date: '2026-11-28', docNumber: '123', sourceLayout: { width: 595, height: 842, left: 60, right: 40, top: 40, bottom: 40 }, mainContentBlocks: [{ type: 'image', src: 'data:private-image', width: 100, height: 100, alt: 'Sơ đồ' }] }
+  const input = review.formatReviewInput(state)
+  assert.equal(input.fields.date, state.date)
+  assert.equal(input.fields.docNumber, '123')
+  assert.deepEqual(input.page, state.sourceLayout)
+  assert.equal(input.pageUnit, 'pt')
+  assert.ok(!JSON.stringify(input).includes('data:private-image'))
+  assert.deepEqual(review.parseFormatReview('```json\n{"issues":["Thiếu số văn bản", "Thiếu số văn bản"]}\n```'), ['Thiếu số văn bản'])
+  for (const value of ['not json', '{"changes":[]}', '{"issues":[null]}', '{"issues":[""]}']) assert.throws(() => review.parseFormatReview(value))
+  assert.deepEqual(review.parseReviewChanges('<think>Phân tích</think>\n```json\n{"changes":[]}\n```', []), [])
+})
+
+for (const provider of ['vilao', 'deepseek']) {
+  test(`${provider}: clicking both review buttons calls the selected API and renders parsed results`, async () => {
+    const React = require('react')
+    const hooks = [], calls = [], upstream = []
+    let cursor = 0, state = document()
+    const saved = new Map([['ai-active-provider', provider], [`ai-${provider}-key`, 'test-key'], ['ai-vilao-model', 'chib/deepseek-v4.1-flash']])
+    const { POST, maxDuration } = load('src/app/api/ai/suggest/route.ts', {
+      'next/server': { NextResponse: { json: (value, options) => Response.json(value, options) } },
+      fetch: async (url, options) => {
+        const body = JSON.parse(options.body)
+        upstream.push({ url, body, headers: options.headers })
+        const format = body.messages[0].content.includes('"issues"')
+        return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(format ? { issues: ['Phần chữ ký: bổ sung người ký.'] } : { changes: [{ id: 'paragraph:0', before: 'triễn khai', after: 'triển khai', reason: 'Chính tả' }] }) } }] })
+      },
+    })
+    const Tools = load('src/components/document-editor/DocumentFinishTools.tsx', {
+      react: {
+        ...React, useEffect() {},
+        useState: initial => {
+          const index = cursor++
+          if (!(index in hooks)) hooks[index] = initial
+          return [hooks[index], next => { hooks[index] = typeof next === 'function' ? next(hooks[index]) : next }]
+        },
+        useRef: initial => { const index = cursor++; return hooks[index] || (hooks[index] = { current: initial }) },
+      },
+      localStorage: { getItem: key => saved.get(key) ?? null },
+      fetch: async (url, options) => {
+        assert.equal(url, '/api/ai/suggest')
+        calls.push(JSON.parse(options.body))
+        return POST(new Request('http://localhost/api/ai/suggest', options))
+      },
+    }).default
+    const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)]
+    const render = () => { cursor = 0; return elements(Tools({ state, onChange: next => { state = next }, onExportDocx: async () => {} })) }
+    async function click(label) {
+      const button = render().find(node => node.type === 'button' && node.props.children === label)
+      assert.ok(button, label)
+      button.props.onClick()
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    await click('✓ Kiểm tra thể thức')
+    assert.equal(calls[0].mode, 'format')
+    assert.equal(calls[0].provider, provider)
+    assert.equal(JSON.parse(calls[0].prompt).fields.docSummary, state.docSummary)
+    assert.ok(render().some(node => node.type === 'li' && node.props.children === 'Phần chữ ký: bổ sung người ký.'))
+    await click('Đóng')
+    await click('AI kiểm tra chính tả')
+    assert.equal(calls[1].mode, 'proofread')
+    assert.equal(calls[1].provider, provider)
+    assert.ok(render().some(node => node.props.children === 'triển khai'))
+    await click('Áp dụng đề xuất')
+    assert.equal(state.mainContentBlocks[0].text, 'triển khai')
+    assert.deepEqual(state.mainContentBlocks[0].style, style)
+    assert.equal(upstream.length, 2)
+    for (const call of upstream) {
+      assert.equal(call.url, provider === 'vilao' ? 'https://api.vilao.ai/v1/chat/completions' : 'https://api.deepseek.com/chat/completions')
+      assert.equal(call.headers.Authorization, 'Bearer test-key')
+      assert.deepEqual(call.body.response_format, { type: 'json_object' })
+      assert.equal(call.body.max_tokens, 8000)
+      if (provider === 'vilao') assert.equal(call.body.model, 'chib/deepseek-v4.1-flash')
+    }
+    assert.equal(maxDuration, 120)
+  })
+}
+
+test('Vilao retries only unsupported JSON mode without changing the selected model or credentials', async () => {
+  const requests = []
+  const { POST } = load('src/app/api/ai/suggest/route.ts', {
+    'next/server': { NextResponse: { json: (value, options) => Response.json(value, options) } },
+    fetch: async (url, options) => {
+      requests.push({ url, headers: options.headers, body: JSON.parse(options.body) })
+      return requests.length === 1 ? Response.json({ error: { message: 'response_format json_object not supported' } }, { status: 400 }) : Response.json({ choices: [{ message: { content: '{"issues":[]}' } }] })
+    },
+  })
+  const response = await POST(new Request('http://localhost/api/ai/suggest', { method: 'POST', body: JSON.stringify({ apiKey: 'test-key', provider: 'vilao', model: 'chib/deepseek-v4.1-flash', mode: 'format', prompt: '{}' }) }))
+  assert.equal(response.status, 200)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[0].body.response_format, { type: 'json_object' })
+  assert.equal(requests[1].body.response_format, undefined)
+  assert.equal(requests[0].body.model, requests[1].body.model)
+  assert.deepEqual(requests[0].headers, requests[1].headers)
+})
+
+test('review APIs report truncated replies instead of presenting incomplete results as a successful check', async () => {
+  const previousError = console.error
+  console.error = () => {}
+  try {
+    for (const provider of ['vilao', 'deepseek']) {
+      const { POST } = load('src/app/api/ai/suggest/route.ts', {
+        'next/server': { NextResponse: { json: (value, options) => Response.json(value, options) } },
+        fetch: async () => Response.json({ choices: [{ finish_reason: 'length', message: { content: '{"changes":[' } }] }),
+      })
+      const response = await POST(new Request('http://localhost/api/ai/suggest', { method: 'POST', body: JSON.stringify({ apiKey: 'test-key', provider, model: 'chib/deepseek-v4.1-flash', mode: 'proofread', prompt: '[]' }) }))
+      assert.equal(response.status, 500)
+      assert.match((await response.json()).error, /bị cắt/)
+    }
+  } finally { console.error = previousError }
+})

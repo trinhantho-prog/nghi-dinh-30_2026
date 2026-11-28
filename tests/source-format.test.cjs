@@ -894,3 +894,75 @@ test('resized table widths survive Drive saving, A4 preview and both Word export
     assert.ok(Math.abs(columns[0] / columns[1] - 3 / 7) < 0.001)
   }
 })
+
+for (const imported of [false, true]) {
+  test(`${imported ? 'imported' : 'new'} document: insert and remove adjacent paragraphs, preserve independent blocks and focus the inserted paragraph`, () => {
+    const React = require('react')
+    const refs = [], effects = []
+    let cursor = 0
+    const { load } = harness(undefined, {
+      ...React, useMemo: fn => fn(), useState: initial => [initial, () => {}],
+      useRef: current => { const index = cursor++; return refs[index] || (refs[index] = { current }) },
+      useEffect: effect => { effects.push(effect) },
+    })
+    const initial = load('src/types/index.ts').DEFAULT_DOCUMENT_STATE
+    const first = { type: 'paragraph', text: 'Đoạn đầu' }
+    const middle = { type: 'paragraph', text: 'Đoạn giữa', style: { fontFamily: 'Arial', fontSize: 13, firstLine: 18, pageBreakBefore: true }, runs: [{ text: 'Đoạn giữa', style: { bold: true } }] }
+    const last = { type: 'paragraph', text: 'Đoạn cuối' }
+    const table = { type: 'table', rows: [['Giữ nguyên bảng']], widthPercent: 60 }
+    const image = { type: 'image', src: 'data:image/png;base64,AA==', alt: 'Giữ nguyên ảnh', width: 100, height: 100 }
+    let state = { ...initial, ...(imported ? { sourceLayout: { width: 595, height: 842, left: 60, right: 40, top: 40, bottom: 40 } } : {}), mainContentBlocks: [first, middle, last, table, image, { type: 'paragraph', text: 'Sau ảnh' }] }
+    let focused, caret
+    const editorRef = { current: { querySelector: selector => ({ focus: () => { focused = selector }, setSelectionRange: (...value) => { caret = value } }) } }
+    const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)]
+    const render = () => {
+      cursor = 0
+      const nodes = elements(load('src/components/document-editor/MainContentEditor.tsx').default({ state, editorRef, onChange: blocks => { state = { ...state, mainContentBlocks: blocks, mainContent: load('src/components/document-editor/mainContentBlocks.ts').blocksToPlainText(blocks) } } }))
+      effects.splice(0).forEach(effect => effect())
+      return nodes
+    }
+    const button = label => {
+      const node = render().find(node => node.props['aria-label'] === label)
+      assert.ok(node, label)
+      return node.props
+    }
+    assert.equal(render().filter(node => node.props['data-paragraph'] !== undefined).length, 4)
+    assert.equal(button('Xóa đoạn văn phía trên đoạn 1').disabled, true)
+    button('Thêm đoạn văn phía trên đoạn 2').onClick()
+    render()
+    assert.equal(focused, '[data-paragraph="1"]')
+    assert.deepEqual(caret, [0, 0])
+    assert.deepEqual(state.mainContentBlocks.map(block => block.type === 'paragraph' ? block.text : block.type), ['Đoạn đầu', '', 'Đoạn giữa', 'Đoạn cuối', 'table', 'image', 'Sau ảnh'])
+    assert.deepEqual(state.mainContentBlocks[1].style, { ...middle.style, pageBreakBefore: false })
+    assert.strictEqual(state.mainContentBlocks[2], middle)
+    button('Thêm đoạn văn phía dưới đoạn 3').onClick()
+    render()
+    assert.equal(focused, '[data-paragraph="3"]')
+    assert.equal(render().filter(node => node.props['data-paragraph'] !== undefined).length, 6, 'adjacent blank paragraphs remain separate after rendering')
+    button('Xóa đoạn văn phía trên đoạn 3').onClick()
+    render()
+    assert.equal(focused, '[data-paragraph="1"]')
+    button('Xóa đoạn văn phía dưới đoạn 2').onClick()
+    render()
+    assert.strictEqual(state.mainContentBlocks[1], middle)
+    assert.equal(state.mainContentBlocks.length, 6)
+    const aboveTable = button('Xóa đoạn văn phía dưới đoạn 3')
+    assert.equal(aboveTable.disabled, true)
+    aboveTable.onClick()
+    assert.strictEqual(state.mainContentBlocks[3], table)
+    const belowImage = button('Xóa đoạn văn phía trên đoạn 6')
+    assert.equal(belowImage.disabled, true)
+    belowImage.onClick()
+    assert.strictEqual(state.mainContentBlocks[4], image)
+    assert.equal(button('Xóa đoạn văn phía dưới đoạn 6').disabled, true)
+    button('Thêm đoạn văn phía dưới đoạn 6').onClick()
+    render()
+    assert.equal(focused, '[data-paragraph="6"]')
+    assert.equal(state.mainContentBlocks.at(-1).text, '')
+    button('Xóa đoạn văn 7').onClick()
+    render()
+    assert.equal(state.mainContentBlocks.length, 6)
+    assert.strictEqual(state.mainContentBlocks[3], table)
+    assert.strictEqual(state.mainContentBlocks[4], image)
+  })
+}

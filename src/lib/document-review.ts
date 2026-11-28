@@ -6,6 +6,30 @@ import { sourceDocumentBlocks } from './source-administrative'
 const reviewFields = ['agencyUpper', 'agencyMain', 'location', 'docSummary', 'recipient', 'legalBasis', 'issueStatement', 'conclusion', 'signPosition', 'signAuthority', 'signName', 'recipientsCc', 'partyAUnit', 'partyAPosition', 'partyAName', 'partyBUnit', 'partyBPosition', 'partyBName'] as const
 export type ReviewChange = { id: string; before: string; after: string; reason: string }
 
+function parseReviewJson(response: string) {
+  try {
+    return JSON.parse(response.trim().replace(/^<think>[\s\S]*?<\/think>\s*/i, '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
+  } catch { throw new Error('AI trả kết quả JSON không hợp lệ hoặc chưa đầy đủ. Hãy thử lại với văn bản ngắn hơn.') }
+}
+
+export function formatReviewInput(state: DocumentState) {
+  const blocks = state.sourceLayout ? sourceDocumentBlocks(state) : getEffectiveMainContentBlocks(state)
+  return {
+    docType: state.docType,
+    fields: Object.fromEntries(([...reviewFields, 'docNumber', 'docSymbol', 'date', 'dateText'] as const).map(key => [key, state[key]])),
+    page: state.sourceLayout || { width: 210 * 72 / 25.4, height: 297 * 72 / 25.4, top: 20 * 72 / 25.4, bottom: 20 * 72 / 25.4, left: 30 * 72 / 25.4, right: (state.docType === 'bien-ban' ? 20 : 15) * 72 / 25.4 },
+    pageUnit: 'pt',
+    pageNumbering: state.pageNumbering,
+    blocks: blocks.map(block => block.type === 'image' ? { type: 'image', alt: block.alt, width: block.width, height: block.height } : block),
+  }
+}
+
+export function parseFormatReview(response: string): string[] {
+  const data = parseReviewJson(response)
+  if (!data || !Array.isArray(data.issues) || data.issues.length > 100 || data.issues.some((issue: unknown) => typeof issue !== 'string' || !issue.trim() || issue.length > 3000)) throw new Error('AI trả kết quả kiểm tra thể thức không đúng định dạng. Hãy thử lại.')
+  return [...new Set<string>(data.issues.map((issue: string) => issue.trim()))]
+}
+
 export function reviewSegments(state: DocumentState) {
   const segments: { id: string; text: string }[] = reviewFields.flatMap(key => state[key]?.trim() ? [{ id: `field:${key}`, text: state[key]! }] : [])
   getEffectiveMainContentBlocks(state).forEach((block, b) => {
@@ -18,7 +42,7 @@ export function reviewSegments(state: DocumentState) {
 }
 
 export function parseReviewChanges(response: string, segments: ReturnType<typeof reviewSegments>): ReviewChange[] {
-  const data = JSON.parse(response.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''))
+  const data = parseReviewJson(response)
   if (!data || !Array.isArray(data.changes) || data.changes.length > 200) throw new Error('AI trả kết quả không đúng định dạng. Hãy thử lại.')
   const originals = new Map(segments.map(item => [item.id, item.text]))
   const seen = new Set<string>()
