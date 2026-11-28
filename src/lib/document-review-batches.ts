@@ -58,7 +58,7 @@ export function formatReviewBatches(state: DocumentState): string[] {
   const input = formatReviewInput(state)
   // Text is already present in rows/paragraphs; run and cellParagraph text duplicates it.
   const blocks = input.blocks.map(block => {
-    if (block.type === 'paragraph') return { type: block.type, text: block.text, style: block.style, runStyles: [...new Set(block.runs?.map(run => JSON.stringify(run.style)) || [])].slice(0, 20) }
+    if (block.type === 'paragraph') return { type: block.type, text: block.text, style: block.style, editableId: block.editableId, editableIndex: block.editableIndex, runStyles: [...new Set(block.runs?.map(run => JSON.stringify(run.style)) || [])].slice(0, 20) }
     if (block.type === 'table') return { ...block, cellParagraphs: undefined, cellStyles: undefined, styles: [...new Set([...(block.cellStyles?.flat() || []), ...(block.cellParagraphs?.flat(2).flatMap(p => [p.style, ...(p.runs?.map(run => run.style) || [])]) || [])].filter(Boolean).map(style => JSON.stringify(style)))].slice(0, 20) }
     return block
   })

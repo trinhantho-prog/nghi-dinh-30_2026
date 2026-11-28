@@ -354,3 +354,88 @@ test('long document UI completes all review batches and applies a partial-phrase
   assert.equal(state.mainContentBlocks[0].text, text.replace('triễn khai', 'triển khai'))
   assert.deepEqual(state.mainContentBlocks[0].style, style)
 })
+
+test('apply all commits field, paragraph, table, page and font corrections together while preserving unrelated layout', () => {
+  const state = { ...document(), sourceLayout: { width: 595, height: 842, top: 30, bottom: 40, left: 60, right: 40 } }
+  const response = JSON.stringify({ issues: ['Thiếu người ký'], changes: [
+    { id: 'paragraph:0', before: 'triễn khai', after: 'triển khai', reason: 'Chính tả' },
+    { id: 'cell:1:0:0', before: 'Số 123', after: 'Số: 123', reason: 'Dấu câu' },
+    { id: 'field:docSummary', before: 'Trích yếu', after: 'Trích yếu.', reason: 'Dấu câu' },
+  ], formatChanges: [
+    { id: 'page', page: { top: 56.69 }, reason: 'Lề trên' },
+    { id: 'paragraph:0', style: { fontFamily: 'Times New Roman', fontSize: 14 }, reason: 'Phông chữ' },
+  ] })
+  const original = JSON.stringify(state)
+  const parsed = review.parseFormatReviewResult(response, state)
+  assert.equal(parsed.rejected, 0)
+  const next = review.applyAllReviewChanges(state, parsed.changes, parsed.formatChanges)
+  assert.equal(next.mainContentBlocks[0].text, 'triển khai')
+  assert.equal(next.mainContentBlocks[1].rows[0][0], 'Số: 123')
+  assert.equal(next.docSummary, 'Trích yếu.')
+  assert.equal(next.sourceLayout.top, 56.69)
+  assert.equal(next.sourceLayout.left, 60)
+  assert.equal(next.mainContentBlocks[0].style.fontFamily, 'Times New Roman')
+  assert.ok(next.mainContentBlocks[0].runs.every(run => run.style.fontFamily === 'Times New Roman' && run.style.fontSize === 14))
+  assert.ok(next.mainContentBlocks[0].runs.some(run => run.style.bold))
+  assert.deepEqual(next.mainContentBlocks[1].columnWidths, state.mainContentBlocks[1].columnWidths)
+  assert.equal(JSON.stringify(state), original)
+  assert.equal(next.signName, state.signName, 'missing signer is never invented')
+  const stale = { ...state, docSummary: 'Người dùng đã sửa' }
+  assert.throws(() => review.applyAllReviewChanges(stale, parsed.changes, parsed.formatChanges), /đã thay đổi/)
+  assert.equal(stale.mainContentBlocks[0].text, 'triễn khai', 'a stale proposal causes no partial application')
+  const typedFirst = review.applyAllReviewChanges(state, [parsed.changes[0]])
+  const remaining = review.rebaseFormatChanges(state, typedFirst, parsed.formatChanges)
+  assert.equal(review.applyAllReviewChanges(typedFirst, [], remaining).mainContentBlocks[0].style.fontSize, 14)
+})
+
+test('format correction parser rejects unknown or unsafe targets and combines nonoverlapping text changes across batches', () => {
+  const state = document()
+  const parsed = review.parseFormatReviewResult(JSON.stringify({ issues: ['Cần bổ sung tên người ký'], formatChanges: [
+    { id: 'page', page: { top: 20 }, reason: 'Cannot change template to source mode' },
+    { id: 'paragraph:0', style: { fontSize: 999 }, reason: 'Invalid size' },
+    { id: 'paragraph:999', style: { fontSize: 14 }, reason: 'Unknown paragraph' },
+  ] }), state)
+  assert.equal(parsed.rejected, 3)
+  assert.deepEqual(parsed.formatChanges, [])
+  const before = 'triễn khai và sản suất'
+  const combined = review.combineReviewChanges([{ id: 'paragraph:0', before, after: 'triển khai và sản suất', reason: 'Lỗi 1' }], [{ id: 'paragraph:0', before, after: 'triễn khai và sản xuất', reason: 'Lỗi 2' }])
+  assert.equal(combined.rejected, 0)
+  assert.equal(combined.changes[0].after, 'triển khai và sản xuất')
+})
+
+for (const mode of ['proofread', 'format']) {
+  test(`${mode}: apply-all button waits for the API, applies all proposals in one update and disables itself afterwards`, async () => {
+    const React = require('react'), hooks = []
+    let cursor = 0, updates = 0, resolveResponse
+    let state = { ...document(), sourceLayout: { width: 595, height: 842, top: 40, bottom: 40, left: 60, right: 40 } }
+    const Tools = load('src/components/document-editor/DocumentFinishTools.tsx', {
+      react: { ...React, useEffect() {}, useState: initial => {
+        const index = cursor++
+        if (!(index in hooks)) hooks[index] = initial
+        return [hooks[index], value => { hooks[index] = typeof value === 'function' ? value(hooks[index]) : value }]
+      }, useRef: initial => { const index = cursor++; return hooks[index] || (hooks[index] = { current: initial }) } },
+      localStorage: { getItem: key => ({ 'ai-active-provider': 'vilao', 'ai-vilao-key': 'test-key' })[key] ?? null },
+      fetch: () => new Promise(resolve => { resolveResponse = resolve }),
+    }).default
+    const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)]
+    const render = () => { cursor = 0; return elements(Tools({ state, onChange: next => { state = next; updates++ }, onExportDocx: async () => {} })) }
+    const button = label => render().find(node => node.type === 'button' && node.props.children === label).props
+    button(mode === 'format' ? '✓ Kiểm tra thể thức' : 'AI kiểm tra chính tả').onClick()
+    const label = 'Áp dụng tất cả đề xuất chỉnh sửa'
+    assert.equal(button(label).disabled, true)
+    resolveResponse(Response.json({ suggestion: JSON.stringify({ issues: ['Thiếu người ký'], changes: [
+      { id: 'paragraph:0', before: 'triễn khai', after: 'triển khai', reason: 'Chính tả' },
+      { id: 'cell:1:0:0', before: 'Số 123', after: 'Số: 123', reason: 'Dấu câu' },
+    ], ...(mode === 'format' ? { formatChanges: [{ id: 'paragraph:0', style: { fontSize: 14 }, reason: 'Cỡ chữ' }] } : {}) }) }))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(button(label).disabled, false)
+    button(label).onClick()
+    assert.equal(updates, 1)
+    assert.equal(state.mainContentBlocks[0].text, 'triển khai')
+    assert.equal(state.mainContentBlocks[1].rows[0][0], 'Số: 123')
+    if (mode === 'format') assert.equal(state.mainContentBlocks[0].style.fontSize, 14)
+    assert.equal(button(label).disabled, true)
+    assert.ok(render().some(node => node.props.role === 'status' && typeof node.props.children === 'string' && node.props.children.includes('Đã áp dụng')))
+    assert.ok(!render().some(node => node.props.role === 'alert'))
+  })
+}

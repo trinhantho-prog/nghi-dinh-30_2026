@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DocumentState } from '@/types'
 import { AI_PROVIDERS, readAIConfig } from '@/lib/ai-config'
-import { applyReviewChange, checkDocumentFormat, parseFormatReview, parseReviewResult, reviewSegments, type ReviewChange } from '@/lib/document-review'
+import { applyAllReviewChanges, checkDocumentFormat, combineReviewChanges, describeFormatChange, parseFormatReviewResult, parseReviewResult, rebaseFormatChanges, reviewSegments, type FormatChange, type ReviewChange } from '@/lib/document-review'
 import { formatReviewBatches, mergeReviewParts, textReviewBatches } from '@/lib/document-review-batches'
 
 export default function DocumentFinishTools({ state, onChange, onExportDocx }: { state: DocumentState; onChange: (state: DocumentState) => void; onExportDocx: () => Promise<void> }) {
@@ -11,6 +11,8 @@ export default function DocumentFinishTools({ state, onChange, onExportDocx }: {
   const [issues, setIssues] = useState<string[]>([])
   const [aiIssues, setAiIssues] = useState<string[]>([])
   const [changes, setChanges] = useState<ReviewChange[]>([])
+  const [formatChanges, setFormatChanges] = useState<FormatChange[]>([])
+  const [success, setSuccess] = useState('')
   const [loading, setLoading] = useState(false)
   const [finished, setFinished] = useState(false)
   const [error, setError] = useState('')
@@ -32,7 +34,7 @@ export default function DocumentFinishTools({ state, onChange, onExportDocx }: {
 
   async function review(mode: 'format' | 'proofread' | 'polish') {
     if (loading) return
-    setPanel(mode); setError(''); setChanges([]); setAiIssues([]); setFinished(false); setNotice(''); setWarning(''); setProgress('')
+    setPanel(mode); setError(''); setChanges([]); setFormatChanges([]); setSuccess(''); setAiIssues([]); setFinished(false); setNotice(''); setWarning(''); setProgress('')
     if (mode === 'format') setIssues(checkDocumentFormat(state))
     const segments = reviewSegments(state)
     if (mode !== 'format' && !segments.length) { setError('Hãy nhập nội dung văn bản trước khi dùng AI.'); return }
@@ -45,6 +47,8 @@ export default function DocumentFinishTools({ state, onChange, onExportDocx }: {
       const batches = textReviewBatches(segments)
       const inputs = mode === 'format' ? formatReviewBatches(state) : batches.map(batch => JSON.stringify(batch.map(({ id, text }) => ({ id, text }))))
       const collected: ReviewChange[] = [], foundIssues = new Set<string>()
+      let formatText: ReviewChange[] = []
+      const formatting: FormatChange[] = []
       let rejected = 0
       for (let index = 0; index < inputs.length; index++) {
         controller.signal.throwIfAborted()
@@ -59,20 +63,45 @@ export default function DocumentFinishTools({ state, onChange, onExportDocx }: {
         if (!response.ok) throw new Error(data.error || 'Không gọi được AI. Hãy kiểm tra cấu hình trong Hồ sơ người dùng.')
         if (typeof data.suggestion !== 'string') throw new Error('AI chưa trả được đề xuất. Hãy thử lại.')
         if (mode === 'format') {
-          parseFormatReview(data.suggestion).forEach(issue => foundIssues.add(issue))
+          const result = parseFormatReviewResult(data.suggestion, state)
+          result.issues.forEach(issue => foundIssues.add(issue))
           setAiIssues([...foundIssues])
+          const merged = combineReviewChanges(formatText, result.changes)
+          formatText = merged.changes
+          rejected += result.rejected + merged.rejected
+          for (const change of result.formatChanges) {
+            const existing = formatting.find(item => item.id === change.id)
+            if (!existing) formatting.push(change)
+            else if (Object.entries(change.after).some(([key, value]) => key in existing.after && existing.after[key as keyof typeof existing.after] !== value)) rejected++
+            else existing.after = { ...existing.after, ...change.after }
+          }
+          setChanges(formatText)
+          setFormatChanges([...formatting])
         } else {
           const result = parseReviewResult(data.suggestion, batches[index])
           collected.push(...result.changes)
           rejected += result.rejected
           setChanges(mergeReviewParts(segments, batches.flat(), collected))
-          if (rejected) setWarning(`Đã bỏ qua ${rejected} đề xuất không xác định chính xác được vị trí trong bản gốc. Các đề xuất khớp vẫn được hiển thị; bạn có thể chạy lại để rà soát phần còn lại.`)
         }
+        if (rejected) setWarning(`Đã bỏ qua ${rejected} đề xuất không xác định chính xác hoặc mâu thuẫn với đề xuất khác. Các đề xuất hợp lệ vẫn được hiển thị; bạn có thể chạy lại để rà soát phần còn lại.`)
         setProgress(`Đã kiểm tra ${index + 1}/${inputs.length} phần.`)
       }
       setFinished(true)
     } catch (error) { setError(error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError') ? 'AI phản hồi quá lâu ở phần đang kiểm tra. Kết quả các phần đã hoàn tất được giữ lại; hãy thử lại để kiểm tra toàn bộ.' : error instanceof Error ? error.message : 'Không kiểm tra được văn bản.') }
     finally { setLoading(false); controllerRef.current = null }
+  }
+
+  function applySelected(selected: ReviewChange[], formatting: FormatChange[] = []) {
+    if (loading || !selected.length && !formatting.length) return
+    try {
+      const next = applyAllReviewChanges(state, selected, formatting)
+      onChange(next)
+      setChanges(current => current.filter(change => !selected.some(item => item.id === change.id)))
+      setFormatChanges(current => rebaseFormatChanges(state, next, current.filter(change => !formatting.some(item => item.id === change.id))))
+      if (panel === 'format') setIssues(checkDocumentFormat(next))
+      setSuccess(`Đã áp dụng ${selected.length + formatting.length} đề xuất chỉnh sửa. Bản xem trước A4 đã được cập nhật.`)
+      setError('')
+    } catch (error) { setError(error instanceof Error ? error.message : 'Không áp dụng được đề xuất.') }
   }
 
   async function exportFile() {
@@ -107,6 +136,11 @@ export default function DocumentFinishTools({ state, onChange, onExportDocx }: {
           {notice && <p className="text-xs text-slate-500">{notice}</p>}
           {progress && <p role="status">{progress}</p>}
           {warning && <p role="status" className="text-amber-700">{warning}</p>}
+          {success && <p role="status" className="text-green-700">{success}</p>}
+          <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 p-3">
+            <button type="button" disabled={loading || !changes.length && !formatChanges.length} onClick={() => applySelected(changes, formatChanges)} className="w-full rounded-md bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Áp dụng tất cả đề xuất chỉnh sửa</button>
+            <p className="text-xs text-slate-600">{changes.length + formatChanges.length} đề xuất có thể áp dụng{panel === 'format' ? '. Các mục thiếu dữ liệu cần được bổ sung thủ công. Sau khi áp dụng, hãy kiểm tra lại để cập nhật nhận xét.' : '.'}</p>
+          </div>
           {panel === 'format' ? <>
             <p>AI rà soát thể thức theo loại văn bản, thông tin đã nhập và bố cục được gửi. Đối chiếu các đề xuất với bản A4 trước khi chỉnh sửa.</p>
             <h3 className="font-semibold">Kiểm tra thông tin cơ bản</h3>
@@ -118,19 +152,24 @@ export default function DocumentFinishTools({ state, onChange, onExportDocx }: {
           </> : <>
             <p>Kiểm tra các trường thông tin, nội dung chính và chữ trong bảng. Xem từng đề xuất trước khi áp dụng; nội dung gốc và bố cục được giữ cho tới khi bạn chọn sửa.</p>
             {finished && !warning && !changes.length && <p role="status" className="text-green-700">Không còn đề xuất cần áp dụng.</p>}
+          </>}
             {changes.map(change => <article key={change.id} className="space-y-2 rounded-lg border p-3">
               <p className="text-xs font-semibold text-slate-500">{change.reason}</p>
               <div className="whitespace-pre-wrap rounded bg-red-50 p-2">{change.before}</div>
               <div className="whitespace-pre-wrap rounded bg-green-50 p-2">{change.after}</div>
               <div className="flex gap-2">
-                <button type="button" disabled={loading} onClick={() => {
-                  try { onChange(applyReviewChange(state, change)); setChanges(current => current.filter(item => item.id !== change.id)); setError('') }
-                  catch (error) { setError(error instanceof Error ? error.message : 'Không áp dụng được đề xuất.') }
-                }} className="rounded bg-blue-700 px-3 py-1 text-white disabled:opacity-50">Áp dụng đề xuất</button>
+                <button type="button" disabled={loading} onClick={() => applySelected([change])} className="rounded bg-blue-700 px-3 py-1 text-white disabled:opacity-50">Áp dụng đề xuất</button>
                 <button type="button" disabled={loading} onClick={() => setChanges(current => current.filter(item => item.id !== change.id))} className="rounded border px-3 py-1 disabled:opacity-50">Bỏ qua</button>
               </div>
             </article>)}
-          </>}
+            {formatChanges.map(change => <article key={`format:${change.id}`} className="space-y-2 rounded-lg border p-3">
+              <p className="text-xs font-semibold text-slate-500">{change.reason}</p>
+              <p className="rounded bg-green-50 p-2">{describeFormatChange(change)}</p>
+              <div className="flex gap-2">
+                <button type="button" disabled={loading} onClick={() => applySelected([], [change])} className="rounded bg-blue-700 px-3 py-1 text-white disabled:opacity-50">Áp dụng định dạng</button>
+                <button type="button" disabled={loading} onClick={() => setFormatChanges(current => current.filter(item => item.id !== change.id))} className="rounded border px-3 py-1 disabled:opacity-50">Bỏ qua</button>
+              </div>
+            </article>)}
           {error && <p role="alert" className="text-red-700">{error}</p>}
         </div>
       </section>
