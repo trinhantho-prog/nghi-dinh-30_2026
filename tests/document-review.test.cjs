@@ -264,3 +264,93 @@ test('review APIs report truncated replies instead of presenting incomplete resu
     }
   } finally { console.error = previousError }
 })
+
+test('review results safely accept unique quoted phrases and Unicode variants while keeping valid proposals alongside rejected ones', () => {
+  const segments = [{ id: 'paragraph:0', text: '  Đề nghị triễn khai công việc.  ' }, { id: 'paragraph:1', text: 'triễn khai rồi triễn khai' }, { id: 'paragraph:2', text: 'Đề nghị triển khai' }]
+  const result = review.parseReviewResult(JSON.stringify({ changes: [
+    { id: 'paragraph:0', before: 'triễn khai', after: 'triển khai', reason: 'Chính tả' },
+    { id: 'paragraph:1', before: 'triễn khai', after: 'triển khai', reason: 'Mơ hồ' },
+    { id: 'unknown', before: 'abc', after: 'def', reason: 'Không xác định' },
+    { id: 'paragraph:2', before: segments[2].text.normalize('NFD'), after: 'Đề nghị triển khai.', reason: 'Dấu câu' },
+  ] }), segments)
+  assert.equal(result.rejected, 2)
+  assert.equal(result.changes.length, 2)
+  assert.equal(result.changes[0].before, segments[0].text)
+  assert.equal(result.changes[0].after, '  Đề nghị triển khai công việc.  ')
+  assert.equal(result.changes[1].after, 'Đề nghị triển khai.')
+  const renamedId = review.parseReviewResult(JSON.stringify({ changes: [{ id: 'AI-renamed-id', before: 'Đề nghị triển khai', after: 'Đề nghị triển khai.', reason: 'Dấu câu' }] }), segments)
+  assert.equal(renamedId.changes[0].id, 'paragraph:2')
+  const ambiguousId = review.parseReviewResult(JSON.stringify({ changes: [{ id: 'AI-renamed-id', before: 'triễn khai', after: 'triển khai', reason: 'Chính tả' }] }), [{ id: 'a', text: 'triễn khai' }, { id: 'b', text: 'triễn khai' }])
+  assert.equal(ambiguousId.rejected, 1)
+})
+
+test('long paragraph and table cell review batches preserve every character and merge corrections using original offsets', () => {
+  const batches = load('src/lib/document-review-batches.ts')
+  const segments = [{ id: 'paragraph:0', text: 'triễn khai ' + 'Nội dung tiếng Việt 📝.\n'.repeat(4000) + 'sản suất' }, { id: 'cell:1:0:0', text: 'Bảng dữ liệu\r\n'.repeat(4000) }]
+  const groups = batches.textReviewBatches(segments)
+  const parts = groups.flat()
+  assert.ok(groups.length > 1)
+  for (const group of groups) assert.ok(JSON.stringify(group.map(({ id, text }) => ({ id, text }))).length <= 9000)
+  for (const segment of segments) assert.equal(parts.filter(part => part.originalId === segment.id).map(part => part.text).join(''), segment.text)
+  const edits = parts.filter(part => part.text.includes('triễn khai') || part.text.includes('sản suất')).map(part => ({ id: part.id, before: part.text, after: part.text.replace('triễn khai', 'triển khai').replace('sản suất', 'sản xuất'), reason: 'Chính tả' }))
+  const [merged] = batches.mergeReviewParts(segments, parts, edits)
+  assert.equal(merged.before, segments[0].text)
+  assert.equal(merged.after, segments[0].text.replace('triễn khai', 'triển khai').replace('sản suất', 'sản xuất'))
+  assert.equal(merged.id, 'paragraph:0')
+})
+
+test('format batches handle more than 45000 characters and large Word table metadata without dropping text or global context', () => {
+  const { formatReviewBatches } = load('src/lib/document-review-batches.ts')
+  const longText = 'Nội dung rà soát. '.repeat(4000)
+  const rows = Array.from({ length: 150 }, (_, index) => [`Dòng ${index}`, 'Nội dung ô'])
+  const state = { ...document(), legalBasis: longText, mainContentBlocks: [{ type: 'paragraph', text: longText, runs: [{ text: longText, style }] }, { type: 'table', rows, cellParagraphs: rows.map(row => row.map(text => [{ type: 'paragraph', text, style }])) }] }
+  const inputs = formatReviewBatches(state)
+  assert.ok(inputs.length > 1)
+  const data = inputs.map(input => { assert.ok(input.length < 12000); return JSON.parse(input) })
+  assert.ok(data.every(part => part.partialDocument && part.fieldPresence.legalBasis && part.fields.docSummary === 'Trích yếu'))
+  const units = data.flatMap(part => part.blocks)
+  assert.equal(units.filter(unit => unit.type === 'paragraph' && unit.index === 0).map(unit => unit.text).join(''), longText)
+  assert.equal(units.filter(unit => unit.type === 'field' && unit.field === 'legalBasis').map(unit => unit.text).join(''), longText)
+  for (let row = 0; row < rows.length; row++) for (let column = 0; column < 2; column++) assert.equal(units.filter(unit => unit.type === 'table-cell' && unit.index === 1 && unit.row === row && unit.column === column).map(unit => unit.text).join(''), rows[row][column])
+})
+
+test('long document UI completes all review batches and applies a partial-phrase spelling fix to the original paragraph', async () => {
+  const React = require('react'), hooks = [], requests = []
+  let cursor = 0
+  const text = 'Đề nghị triễn khai. ' + 'Nội dung rà soát. '.repeat(4000)
+  let state = { ...document(), mainContent: text, mainContentBlocks: [{ type: 'paragraph', text, style }] }
+  const Tools = load('src/components/document-editor/DocumentFinishTools.tsx', {
+    react: { ...React, useEffect() {}, useState: initial => {
+      const index = cursor++
+      if (!(index in hooks)) hooks[index] = initial
+      return [hooks[index], value => { hooks[index] = typeof value === 'function' ? value(hooks[index]) : value }]
+    }, useRef: initial => { const index = cursor++; return hooks[index] || (hooks[index] = { current: initial }) } },
+    localStorage: { getItem: key => ({ 'ai-active-provider': 'vilao', 'ai-vilao-key': 'test-key', 'ai-vilao-model': 'chib/deepseek-v4.1-flash' })[key] ?? null },
+    fetch: async (_, options) => {
+      const request = JSON.parse(options.body)
+      requests.push(request)
+      const input = JSON.parse(request.prompt)
+      const changes = Array.isArray(input) ? input.filter(part => part.text.includes('triễn khai')).map(part => ({ id: part.id, before: 'triễn khai', after: 'triển khai', reason: 'Chính tả' })) : []
+      return Response.json({ suggestion: JSON.stringify(request.mode === 'format' ? { issues: ['Kiểm tra chữ ký.'] } : { changes: [...changes, { id: 'unknown', before: 'không có', after: 'bỏ qua', reason: 'Sai vị trí' }] }) })
+    },
+  }).default
+  const elements = node => !React.isValidElement(node) ? [] : [node, ...React.Children.toArray(node.props.children).flatMap(elements)]
+  const render = () => { cursor = 0; return elements(Tools({ state, onChange: next => { state = next }, onExportDocx: async () => {} })) }
+  const click = async label => {
+    render().find(node => node.type === 'button' && node.props.children === label).props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await click('✓ Kiểm tra thể thức')
+  assert.ok(requests.length > 1)
+  assert.ok(render().some(node => node.type === 'li' && node.props.children === 'Kiểm tra chữ ký.'))
+  assert.ok(!render().some(node => node.props.role === 'alert'))
+  await click('Đóng')
+  const formatCount = requests.length
+  await click('AI kiểm tra chính tả')
+  assert.ok(requests.length > formatCount + 1)
+  assert.ok(render().some(node => typeof node.props.children === 'string' && node.props.children.includes('Đã bỏ qua')))
+  assert.ok(!render().some(node => node.props.role === 'alert'))
+  await click('Áp dụng đề xuất')
+  assert.equal(state.mainContentBlocks[0].text, text.replace('triễn khai', 'triển khai'))
+  assert.deepEqual(state.mainContentBlocks[0].style, style)
+})

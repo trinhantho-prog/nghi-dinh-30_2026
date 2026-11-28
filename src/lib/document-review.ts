@@ -20,7 +20,7 @@ export function formatReviewInput(state: DocumentState) {
     page: state.sourceLayout || { width: 210 * 72 / 25.4, height: 297 * 72 / 25.4, top: 20 * 72 / 25.4, bottom: 20 * 72 / 25.4, left: 30 * 72 / 25.4, right: (state.docType === 'bien-ban' ? 20 : 15) * 72 / 25.4 },
     pageUnit: 'pt',
     pageNumbering: state.pageNumbering,
-    blocks: blocks.map(block => block.type === 'image' ? { type: 'image', alt: block.alt, width: block.width, height: block.height } : block),
+    blocks: blocks.map(block => block.type === 'image' ? { type: 'image' as const, alt: block.alt, width: block.width, height: block.height } : block),
   }
 }
 
@@ -42,15 +42,43 @@ export function reviewSegments(state: DocumentState) {
 }
 
 export function parseReviewChanges(response: string, segments: ReturnType<typeof reviewSegments>): ReviewChange[] {
+  const result = parseReviewResult(response, segments, false)
+  if (result.rejected) throw new Error('Đề xuất AI không khớp nội dung gốc. Hãy chạy kiểm tra lại.')
+  return result.changes
+}
+
+export function parseReviewResult(response: string, segments: ReturnType<typeof reviewSegments>, recoverIds = true): { changes: ReviewChange[]; rejected: number } {
   const data = parseReviewJson(response)
   if (!data || !Array.isArray(data.changes) || data.changes.length > 200) throw new Error('AI trả kết quả không đúng định dạng. Hãy thử lại.')
   const originals = new Map(segments.map(item => [item.id, item.text]))
   const seen = new Set<string>()
-  return data.changes.map((change: ReviewChange) => {
-    if (!change || typeof change.id !== 'string' || seen.has(change.id) || !originals.has(change.id) || change.before !== originals.get(change.id) || typeof change.after !== 'string' || !change.after.trim() || change.after.length > 50000 || typeof change.reason !== 'string') throw new Error('Đề xuất AI không khớp nội dung gốc. Hãy chạy kiểm tra lại.')
-    seen.add(change.id)
-    return { id: change.id, before: change.before, after: change.after, reason: change.reason }
-  }).filter((change: ReviewChange) => change.before !== change.after)
+  const changes: ReviewChange[] = []
+  let rejected = 0
+  for (const change of data.changes) {
+    if (!change || typeof change.id !== 'string' || typeof change.before !== 'string' || !change.before.trim() || typeof change.after !== 'string' || !change.after.trim() || change.after.length > 50000 || typeof change.reason !== 'string') { rejected++; continue }
+    let id = change.id
+    if (recoverIds && !originals.has(id)) {
+      const candidates = segments.filter(segment => {
+        const start = segment.text.indexOf(change.before)
+        return start >= 0 && segment.text.indexOf(change.before, start + 1) < 0
+      })
+      if (candidates.length === 1) id = candidates[0].id
+    }
+    const original = originals.get(id)
+    if (seen.has(id) || original === undefined) { rejected++; continue }
+    let after = change.after
+    if (change.before !== original) {
+      // Models sometimes quote only the misspelled phrase rather than the full paragraph.
+      // Accept it only when that exact phrase identifies one unambiguous location.
+      const start = original.indexOf(change.before)
+      if (start >= 0 && original.indexOf(change.before, start + 1) < 0) after = original.slice(0, start) + change.after + original.slice(start + change.before.length)
+      else if (change.before.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim() === original.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim()) after = (original.match(/^\s*/)?.[0] || '') + change.after.trim() + (original.match(/\s*$/)?.[0] || '')
+      else { rejected++; continue }
+    }
+    seen.add(id)
+    if (original !== after) changes.push({ id, before: original, after, reason: change.reason })
+  }
+  return { changes, rejected }
 }
 
 export function applyReviewChange(state: DocumentState, change: ReviewChange): DocumentState {
